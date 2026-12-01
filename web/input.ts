@@ -1,0 +1,117 @@
+export const IN = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, JUMP: 16, ATTACK: 32, ABSORB: 64 };
+const KEYS: Record<string, number> = {
+  KeyA: IN.LEFT,
+  ArrowLeft: IN.LEFT,
+  KeyD: IN.RIGHT,
+  ArrowRight: IN.RIGHT,
+  KeyW: IN.UP,
+  ArrowUp: IN.UP,
+  KeyS: IN.DOWN,
+  ArrowDown: IN.DOWN,
+  Space: IN.JUMP,
+  KeyO: IN.ATTACK,
+  KeyJ: IN.ATTACK,
+  KeyP: IN.ABSORB,
+  KeyK: IN.ABSORB,
+};
+
+// Junta teclado, toque e gamepad em dois campos de bits. `pressed` acumula até ser consumido,
+// então um toque mais curto que um quadro não se perde.
+export class Input {
+  private keys = 0;
+  private touch = 0;
+  private pad = 0;
+  private edge = 0;
+  enabled = false;
+  onPause: () => void = () => {};
+
+  constructor(root: HTMLElement) {
+    addEventListener("keydown", (e) => {
+      if (!this.enabled || e.ctrlKey || e.metaKey || e.altKey) return;
+      const b = KEYS[e.code];
+      if (!b) return;
+      e.preventDefault();
+      if (!e.repeat) {
+        this.keys |= b;
+        this.edge |= b;
+      }
+    });
+    addEventListener("keyup", (e) => {
+      const b = KEYS[e.code];
+      if (!b) return;
+      // A e seta esquerda dividem o bit; soltar uma solta o bit, o que basta aqui
+      this.keys &= ~b;
+    });
+    addEventListener("blur", () => this.clear());
+    this.bindTouch(root);
+  }
+
+  private bindTouch(root: HTMLElement) {
+    const held = new Map<number, number>();
+    const at = (x: number, y: number) => {
+      const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-in]");
+      return el && root.contains(el) ? Number(el.dataset.in) : 0;
+    };
+    const sync = () => {
+      let v = 0;
+      for (const b of held.values()) v |= b;
+      this.edge |= v & ~this.touch;
+      this.touch = v;
+      for (const el of root.querySelectorAll<HTMLElement>("[data-in]"))
+        el.classList.toggle("on", (v & Number(el.dataset.in)) !== 0);
+    };
+    root.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      const b = at(e.clientX, e.clientY);
+      if (b) held.set(e.pointerId, b);
+      sync();
+    });
+    addEventListener("pointermove", (e) => {
+      if (!held.has(e.pointerId)) return;
+      held.set(e.pointerId, at(e.clientX, e.clientY));
+      sync();
+    });
+    const up = (e: PointerEvent) => {
+      if (held.delete(e.pointerId)) sync();
+    };
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
+    root.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  private pollPad() {
+    let v = 0;
+    let start = false;
+    for (const g of navigator.getGamepads?.() ?? []) {
+      if (!g) continue;
+      const b = (i: number) => g.buttons[i]?.pressed ?? false;
+      const x = g.axes[0] ?? 0;
+      const y = g.axes[1] ?? 0;
+      if (x < -0.35 || b(14)) v |= IN.LEFT;
+      if (x > 0.35 || b(15)) v |= IN.RIGHT;
+      if (y < -0.45 || b(12)) v |= IN.UP;
+      if (y > 0.45 || b(13)) v |= IN.DOWN;
+      if (b(0)) v |= IN.JUMP;
+      if (b(2)) v |= IN.ATTACK;
+      if (b(1) || b(3)) v |= IN.ABSORB;
+      start ||= b(9);
+    }
+    this.edge |= v & ~this.pad;
+    this.pad = v;
+    if (start) this.onPause();
+  }
+
+  hasPad = false;
+  held() {
+    if (this.hasPad) this.pollPad();
+    return this.keys | this.touch | this.pad;
+  }
+  take() {
+    const e = this.edge;
+    this.edge = 0;
+    return e;
+  }
+  clear() {
+    this.keys = this.touch = this.pad = this.edge = 0;
+  }
+}

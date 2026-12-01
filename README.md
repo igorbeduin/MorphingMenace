@@ -1,5 +1,7 @@
 # MorphingMenace
 
+> **Versão 2.0, no navegador:** https://morphing-menace.beduinigor.workers.dev. Código em `core/` (C++ para WebAssembly) e `web/`; como trabalhar nele em `AGENTS.md`. O resto deste README descreve o jogo original de 2019 (`src/`, `include/`).
+
 **"The Morphing Menace!" é um jogo 2D do tipo plataforma-metroidvania do gênero ação e exploração desenvolvido como projeto da disciplina "Intrução ao Desenvolvimento de Jogos" da Universidade de Brasília durante o semestre 2019/1.**
 
 O jogo segue a exploração de uma espécie parasita-transmorfa que possui a incrível habilidade de possuir seus inimigos e adquirir suas características. Esta espécie foi enviada a um planeta alienígena por seus criadores para que domine a espécie e o planeta possa ser utilizado na obtenção de recursos. 

@@ -1,0 +1,12 @@
+{
+  "files": {
+    "includes": ["web/**", "!web/index.html", "tools/*.mjs", "test/**", "*.json", "!**/build", "!**/dist"]
+  },
+  "formatter": { "indentStyle": "space", "lineWidth": 110 },
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "style": { "noNonNullAssertion": "off", "noDescendingSpecificity": "off" }
+    }
+  }
+}

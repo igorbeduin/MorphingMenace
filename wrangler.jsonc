@@ -1,0 +1,11 @@
+// Worker só com Static Assets (sem script): serve dist/.
+//   NODE_OPTIONS=--dns-result-order=ipv4first node_modules/.bin/wrangler deploy
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "morphing-menace",
+  "account_id": "370d5c101aea1e534bbffe2ef0c7850c",
+  "compatibility_date": "2026-11-27",
+  "assets": { "directory": "./dist", "html_handling": "auto-trailing-slash", "not_found_handling": "404-page" },
+  "workers_dev": true,
+  "preview_urls": false
+}

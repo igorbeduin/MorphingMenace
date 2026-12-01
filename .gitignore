@@ -5,3 +5,12 @@
 *.o
 *.out
 *.json
+/.venv
+/node_modules
+/build
+/dist
+/.wrangler
+!/package.json
+!/package-lock.json
+!/tsconfig.json
+!/biome.json

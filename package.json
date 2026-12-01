@@ -1,0 +1,32 @@
+{
+  "name": "morphing-menace",
+  "private": true,
+  "type": "module",
+  "version": "2.0.0",
+  "engines": {
+    "node": ">=24.18.0"
+  },
+  "scripts": {
+    "bake": ".venv/bin/python tools/bake.py",
+    "build": "node tools/build.mjs",
+    "preview": "wrangler dev --port 8790",
+    "lint": "biome check .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs",
+    "e2e": "node test/e2e.mjs",
+    "check": "biome check . && tsc --noEmit && node --test test/*.test.mjs"
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "workerd": true,
+    "sharp": true,
+    "fsevents": false
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "esbuild": "^0.27.0",
+    "playwright": "1.65.1",
+    "typescript": "6.0.3",
+    "wrangler": "4.169.0"
+  }
+}

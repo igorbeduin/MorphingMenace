@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>The Morphing Menace!</title>
+<meta name="description" content="Metroidvania 2D em que um parasita alienígena absorve inimigos e assume a forma deles. Jogue no navegador.">
+<meta name="theme-color" content="#0b0a0f">
+<link rel="icon" href="%icon-32.png%" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="%icon-180.png%">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="preload" as="image" href="%title.webp%" imagesrcset="%title-s.webp% 960w, %title.webp% 1600w" imagesizes="min(100vw, 177.78vh)" fetchpriority="high">
+<style>%CSS%</style>
+</head>
+<body data-screen="title">
+<main>
+<div id="stage"><canvas id="game" tabindex="-1" aria-label="Área do jogo"></canvas></div>
+<section id="title" class="screen" aria-label="Tela inicial">
+  <div class="art">
+    <h1>The Morphing Menace!</h1>
+    <img src="%title.webp%" srcset="%title-s.webp% 960w, %title.webp% 1600w" sizes="min(100vw, 177.78vh)" width="1600" height="900" alt="" fetchpriority="high">
+    <button id="play" type="button" aria-label="Iniciar"></button>
+    <div class="row">
+      <button type="button" class="pill" data-dialog="help">Controles</button>
+      <button type="button" class="pill" data-dialog="credits">Créditos</button>
+      <button type="button" class="pill" data-act="mute">Som: ligado</button>
+    </div>
+    <p id="err" role="status"></p>
+  </div>
+</section>
+<section id="loading" class="screen" aria-label="Carregando"><img src="%loading.webp%" width="1024" height="600" alt="Carregando" loading="lazy"></section>
+<section id="end" class="screen" aria-label="Fim de jogo">
+  <img id="end-img" width="1024" height="600" alt="">
+  <h2 id="end-title"></h2><p id="end-sub"></p>
+  <div class="btns"><button id="again" type="button" class="pill">Jogar de novo</button><button id="to-menu" type="button" class="pill">Menu</button></div>
+</section>
+<p id="hint"><span class="kb"><kbd>A</kbd> <kbd>D</kbd> andar · <kbd>Espaço</kbd> pular · </span>Absorva<span class="kb"> (<kbd>P</kbd>)</span> os corpos que brilham em verde</p>
+<button id="btn-pause" type="button" aria-label="Pausar">❚❚</button>
+<div id="touch" aria-hidden="true">
+  <div class="l">
+    <span data-in="4" class="fish">▲</span><span data-in="8" class="fish">▼</span>
+    <span data-in="1">◀</span><span data-in="2">▶</span>
+  </div>
+  <div class="r">
+    <span data-in="32" class="atk">Atacar</span><span data-in="64" class="abs">Absorver</span>
+    <span></span><span data-in="16">Pular</span>
+  </div>
+</div>
+</main>
+<dialog id="pause" aria-labelledby="pause-t">
+  <h2 id="pause-t">Pausado</h2>
+  <form method="dialog">
+    <button class="pill" value="go" autofocus>Continuar</button>
+    <button class="pill" value="restart">Recomeçar</button>
+    <button class="pill" value="menu">Menu</button>
+    <button class="pill" type="button" data-act="mute">Som: ligado</button>
+    <button class="pill" type="button" data-act="full">Tela cheia</button>
+  </form>
+</dialog>
+<dialog id="help" aria-labelledby="help-t">
+  <h2 id="help-t">Controles</h2>
+  <dl>
+    <dt><kbd>A</kbd> <kbd>D</kbd> ou setas</dt><dd>andar</dd>
+    <dt><kbd>Espaço</kbd></dt><dd>pular; na água, subir</dd>
+    <dt><kbd>P</kbd> ou <kbd>K</kbd></dt><dd>bote para absorver; transformado, volta à forma inicial</dd>
+    <dt><kbd>O</kbd> ou <kbd>J</kbd></dt><dd>atacar (forma de ataque)</dd>
+    <dt><kbd>W</kbd> <kbd>S</kbd></dt><dd>nadar (forma aquática)</dd>
+    <dt><kbd>Esc</kbd> <kbd>M</kbd> <kbd>F</kbd></dt><dd>pausar, som, tela cheia</dd>
+  </dl>
+  <p>Também funciona com toque e com controle. Só a forma aquática não se machuca na água. Transformado, você gasta influência (a espinha da caveira), e gasta mais rápido perto da hivemind. Destrua os dois núcleos e absorva a hivemind para vencer.</p>
+  <form method="dialog"><button class="pill">Fechar</button></form>
+</dialog>
+<dialog id="credits" aria-labelledby="cred-t">
+  <h2 id="cred-t">Créditos</h2>
+  <p>Criado por Igor R. O. Beduin e Raphael R. C. Barbosa na disciplina Introdução ao Desenvolvimento de Jogos da Universidade de Brasília, 2019/1.</p>
+  <p>Versão 2.0 para navegador, 2026. Código da versão original em <a href="https://github.com/igorbeduin/MorphingMenace" rel="noopener">GitHub</a>.</p>
+  <form method="dialog"><button class="pill">Fechar</button></form>
+</dialog>
+<div id="dbg" hidden></div>
+<noscript>Este jogo precisa de JavaScript e WebAssembly.</noscript>
+<script type="module" src="%JS%"></script>
+</body>
+</html>
