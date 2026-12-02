@@ -71,6 +71,13 @@ function layout() {
   const cssW = (cssH * viewW) / 600;
   canvas.style.width = `${cssW}px`;
   canvas.style.height = `${cssH}px`;
+  // O botão de pausa fica no topo, logo à esquerda do minimapa (que o núcleo desenha em
+  // x = viewW - 324, ver core.cpp): longe do Pular e sem cobrir o mapa em tela estreita.
+  const r = canvas.getBoundingClientRect();
+  const k = cssW / viewW;
+  document.documentElement.style.setProperty("--pause-x", `${r.left + (viewW - 324) * k - 52}px`);
+  document.documentElement.style.setProperty("--pause-y", `${r.top + 8 * k}px`);
+  document.documentElement.style.setProperty("--canvas-bottom", `${r.bottom}px`);
   const px = Math.min(devicePixelRatio || 1, 2) * scale;
   const h = Math.round(Math.min(cssH * px, 1200)); // a arte é 600 px de altura; acima de 2x não há detalhe a ganhar
   gfx?.resize(Math.round((h * viewW) / 600), h);
@@ -169,6 +176,8 @@ function loop(now: number) {
   for (let i = 0; i < n; i++) sound.sfx(sfx[i]!);
   sound.music(info[18]!, dt);
   touchForm(info[6]!);
+  lifeFx(info[4]!);
+  tips();
   if (DEBUG) {
     stepMs = stepMs * 0.95 + (t1 - t0) * 0.05;
     drawMs = drawMs * 0.95 + (performance.now() - t1) * 0.05;
@@ -199,6 +208,8 @@ function stop() {
 function show(s: typeof screen) {
   screen = s;
   document.body.dataset.screen = s;
+  // a tela de jogo muda o alinhamento do canvas (em pé ele sobe): recalcula o que depende dele
+  if (s === "play") layout();
   if (s === "title" || s === "end") menuPoll();
 }
 async function play() {
@@ -214,6 +225,7 @@ async function play() {
   sound.reset();
   core.init(viewW);
   core.sfx_take();
+  lastHp = 100;
   show("play");
   start();
   canvas.focus();
@@ -301,11 +313,20 @@ $("to-menu").addEventListener("click", () => {
 $("btn-pause").addEventListener("click", pause);
 // com um dedo segurando ◀ ou ▶, o toque de outro dedo não vira click no Chromium
 $("btn-pause").addEventListener("pointerup", pause);
+type Lockable = { lock?: (o: string) => Promise<void> };
 const full = () => {
   if (document.fullscreenElement) void document.exitFullscreen();
-  else void document.documentElement.requestFullscreen?.().catch(() => {});
+  else
+    void document.documentElement
+      .requestFullscreen?.()
+      // no Android, em tela cheia dá para travar a tela deitada
+      .then(() => (window.screen.orientation as unknown as Lockable).lock?.("landscape"))
+      .catch(() => {});
 };
-for (const b of document.querySelectorAll('[data-act="full"]')) b.addEventListener("click", full);
+for (const b of document.querySelectorAll<HTMLElement>('[data-act="full"]')) {
+  b.addEventListener("click", full);
+  b.hidden = !document.fullscreenEnabled; // no iPhone não existe: o botão não fazia nada
+}
 const muteBtns = document.querySelectorAll<HTMLElement>('[data-act="mute"]');
 const paintMute = () => {
   for (const b of muteBtns) {
@@ -373,12 +394,90 @@ canvas.addEventListener("webglcontextrestored", () => {
 });
 
 // ------------------------------------------------------------------ dicas e toque
+// Cada dica aparece uma vez por partida, na primeira vez que a situação acontece. Pares
+// [teclado, toque]; são constantes do código, então innerHTML não recebe nada de fora.
+const TIPS = {
+  adult: [
+    "Forma de ataque: <kbd>O</kbd> ataca · <kbd>P</kbd> volta à forma inicial",
+    "Forma de ataque: Atacar bate · Absorver volta à forma inicial",
+  ],
+  fish: [
+    "Forma aquática: <kbd>W</kbd> <kbd>S</kbd> nadam · <kbd>P</kbd> volta à forma inicial",
+    "Forma aquática: ▲ ▼ nadam · Absorver volta à forma inicial",
+  ],
+  water: ["A água machuca a forma inicial: absorva um peixe", ""],
+  infl: ["A influência está acabando: logo você volta à forma inicial", ""],
+  core: ["Um núcleo caiu. Falta o outro", ""],
+  open: [
+    "A hivemind está aberta: chegue perto e absorva com <kbd>P</kbd>",
+    "A hivemind está aberta: chegue perto e absorva",
+  ],
+} as const;
+type Tip = keyof typeof TIPS;
+const hintEl = $("hint");
+const introHtml = hintEl.innerHTML;
+let shown = new Set<Tip>();
+const queue: Tip[] = [];
 let hintT = 0;
-function hint() {
-  const el = $("hint");
-  el.classList.add("on");
+let tipOn = false; // uma dica de situação na tela (a de abertura pode ser trocada)
+function showHint(html: string, ms: number, isTip: boolean) {
+  hintEl.innerHTML = html;
+  hintEl.classList.add("on");
+  tipOn = isTip;
   clearTimeout(hintT);
-  hintT = window.setTimeout(() => el.classList.remove("on"), 9000);
+  hintT = window.setTimeout(() => {
+    hintEl.classList.remove("on");
+    tipOn = false;
+    const next = queue.shift();
+    if (next) hintT = window.setTimeout(() => tip(next), 500);
+  }, ms);
+}
+function hint() {
+  shown = new Set();
+  queue.length = 0;
+  showHint(introHtml, 9000, false);
+}
+function tip(t: Tip) {
+  if (tipOn) {
+    queue.push(t);
+    return;
+  }
+  const [kb, touch] = TIPS[t];
+  showHint(document.body.classList.contains("touch") && touch ? touch : kb, 6000, true);
+}
+function want(t: Tip) {
+  if (shown.has(t)) return;
+  shown.add(t);
+  tip(t);
+}
+function tips() {
+  const form = info[6]!;
+  if (form === 1) want("adult");
+  else if (form === 2) want("fish");
+  if (form === 0 && info[25]) want("water");
+  if (form !== 0 && info[5]! > 0 && info[5]! < 25000) want("infl");
+  if (info[19] === 1) want("core");
+  if (info[19] === 0) want("open");
+}
+
+// Dano e vida baixa: vinheta vermelha por cima do jogo e vibração curta no toque
+const vig = $("vig");
+let lastHp = 100;
+let low = false;
+let vigT = 0;
+function lifeFx(hp: number) {
+  if (hp < lastHp) {
+    vig.classList.add("hit");
+    clearTimeout(vigT);
+    vigT = window.setTimeout(() => vig.classList.remove("hit"), 140);
+    if (document.body.classList.contains("touch")) navigator.vibrate?.(30);
+  }
+  lastHp = hp;
+  const l = hp > 0 && hp < 34;
+  if (l !== low) {
+    low = l;
+    vig.classList.toggle("low", l);
+  }
 }
 let lastForm = -1;
 function touchForm(f: number) {

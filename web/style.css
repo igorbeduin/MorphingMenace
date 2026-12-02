@@ -5,6 +5,9 @@
   --plum: #5b1260;
   --mag: #c2188f;
   --bg: #0b0a0f;
+  --panel: #140a19;
+  /* sangue da caverna da hivemind (arte original, #6c1a16 a #762a25), um pouco mais claro para ler sobre o céu */
+  --blood: #8e1d17;
 }
 * {
   box-sizing: border-box;
@@ -174,13 +177,24 @@ h1 {
 dialog {
   border: 1px solid #c2188f80;
   border-radius: 14px;
-  background: #140a19;
+  background: var(--panel);
   color: inherit;
   max-width: min(92vw, 34rem);
   padding: 1.4rem 1.6rem;
 }
 dialog::backdrop {
   background: #05030899;
+}
+dialog h3 {
+  margin: 1.1rem 0 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--lime);
+}
+.lead {
+  margin: 0 0 0.2rem;
 }
 dialog h2 {
   margin: 0 0 0.8rem;
@@ -197,7 +211,8 @@ dialog form {
 }
 dl {
   display: grid;
-  grid-template-columns: auto 1fr;
+  /* coluna fixa: as duas listas (teclado e tela) alinham */
+  grid-template-columns: 8.5rem 1fr;
   gap: 0.35rem 0.9rem;
   margin: 0;
 }
@@ -219,10 +234,12 @@ kbd {
 a {
   color: var(--lime);
 }
+/* no topo, à esquerda do minimapa (posição calculada em layout()): embaixo ficava a 12 px do
+   botão Pular e de vez em quando pausava o jogo */
 #btn-pause {
   position: fixed;
-  right: max(12px, env(safe-area-inset-right));
-  bottom: 12px;
+  left: max(8px, var(--pause-x, 50%));
+  top: max(var(--pause-y, 8px), env(safe-area-inset-top));
   z-index: 3;
   width: 44px;
   height: 44px;
@@ -235,11 +252,14 @@ a {
 [data-screen="play"] #btn-pause {
   display: block;
 }
+/* centralizado por margem: com left 50% e translateX a largura ficava presa a meia tela */
 #hint {
   position: fixed;
-  left: 50%;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: fit-content;
   bottom: 22px;
-  transform: translateX(-50%);
   max-width: calc(100vw - 140px);
   background: #140a19e0;
   border-radius: 12px;
@@ -314,10 +334,58 @@ a {
 [data-form="adult"] #touch .atk {
   visibility: visible;
 }
+/* no toque, a dica fica embaixo entre os dois grupos de botões: no topo cobria o minimapa e a caveira */
 .touch #hint {
-  bottom: auto;
-  top: 12px;
-  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  max-width: calc(100vw - 360px);
+  min-width: 180px;
+  font-size: 0.8rem;
+}
+.row .fs {
+  display: none;
+}
+.touch .row .fs:not([hidden]) {
+  display: inline-block;
+}
+#vig {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: inset 0 0 18vmin 3vmin var(--blood);
+  transition: opacity 0.35s;
+}
+[data-screen="play"] #vig.low {
+  opacity: 0.45;
+  animation: low 1.1s ease-in-out infinite alternate;
+}
+[data-screen="play"] #vig.hit {
+  opacity: 0.9;
+  animation: none;
+  transition: none;
+}
+@keyframes low {
+  from {
+    opacity: 0.15;
+  }
+}
+/* mesmo painel da dica: é o mesmo tipo de recado */
+#rotate {
+  display: none;
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 64%;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: 90vw;
+  background: #140a19e0;
+  border-radius: 12px;
+  padding: 0.55rem 1rem;
+  font-size: 0.9rem;
+  text-align: center;
+  pointer-events: none;
 }
 .touch .kb {
   display: none;
@@ -326,12 +394,28 @@ a {
   .touch[data-screen="play"] #stage {
     align-items: start;
   }
+  .touch[data-screen="play"] #rotate {
+    display: block;
+  }
+  /* em pé, dica e aviso dividem o mesmo lugar logo abaixo do jogo, um de cada vez: no iPhone SE
+     só cabe uma linha entre o jogo e os botões */
+  .touch #hint,
+  .touch #rotate {
+    bottom: auto;
+    top: calc(var(--canvas-bottom, 50vh) + 10px);
+    max-width: 90vw;
+    font-size: 0.8rem;
+  }
+  body:has(#hint.on) #rotate {
+    display: none;
+  }
   .row {
     top: 104%;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  #loading img {
+  #loading img,
+  [data-screen="play"] #vig.low {
     animation: none;
   }
 }

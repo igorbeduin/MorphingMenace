@@ -1,11 +1,11 @@
 // Prova de que o jogo é zerável: busca uma sequência de teclas do começo à vitória, sem trapaça,
 // usando a física real do WASM (estado copiado e restaurado pela memória).
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 process.chdir(new URL("..", import.meta.url).pathname);
-if (!existsSync("build/core-test.wasm"))
-  execFileSync("tools/wasm.sh", ["build/core-test.wasm", "-DTESTING"], { stdio: "inherit" });
+// sempre recompila: rodar sozinho depois de mudar core.cpp testava o binário velho (o cache do zig deixa barato)
+execFileSync("tools/wasm.sh", ["build/core-test.wasm", "-DTESTING"], { stdio: "inherit" });
 const { instance } = await WebAssembly.instantiate(readFileSync("build/core-test.wasm"), {});
 const c = instance.exports;
 c._initialize?.();

@@ -15,6 +15,8 @@
 <body data-screen="title">
 <main>
 <div id="stage"><canvas id="game" tabindex="-1" aria-label="Área do jogo"></canvas></div>
+<div id="vig" aria-hidden="true"></div>
+<p id="rotate" aria-hidden="true">Gire o celular para jogar melhor</p>
 <section id="title" class="screen" aria-label="Tela inicial">
   <div class="art">
     <h1>The Morphing Menace!</h1>
@@ -24,6 +26,7 @@
       <button type="button" class="pill" data-dialog="help">Controles</button>
       <button type="button" class="pill" data-dialog="credits">Créditos</button>
       <button type="button" class="pill" data-act="mute">Som: ligado</button>
+      <button type="button" class="pill fs" data-act="full">Tela cheia</button>
     </div>
     <p id="err" role="status"></p>
   </div>
@@ -52,6 +55,7 @@
   <form method="dialog">
     <button class="pill" value="go" autofocus>Continuar</button>
     <button class="pill" value="restart">Recomeçar</button>
+    <button class="pill" type="button" data-dialog="help">Controles</button>
     <button class="pill" value="menu">Menu</button>
     <button class="pill" type="button" data-act="mute">Som: ligado</button>
     <button class="pill" type="button" data-act="full">Tela cheia</button>
@@ -59,6 +63,8 @@
 </dialog>
 <dialog id="help" aria-labelledby="help-t">
   <h2 id="help-t">Controles</h2>
+  <p class="lead"><strong>Objetivo:</strong> destrua os dois núcleos e absorva a hivemind.</p>
+  <h3>Teclado</h3>
   <dl>
     <dt><kbd>A</kbd> <kbd>D</kbd> ou setas</dt><dd>andar</dd>
     <dt><kbd>Espaço</kbd></dt><dd>pular; na água, subir</dd>
@@ -67,7 +73,13 @@
     <dt><kbd>W</kbd> <kbd>S</kbd></dt><dd>nadar (forma aquática)</dd>
     <dt><kbd>Esc</kbd> <kbd>M</kbd> <kbd>F</kbd></dt><dd>pausar, som, tela cheia</dd>
   </dl>
-  <p>Também funciona com toque e com controle. Só a forma aquática não se machuca na água. Transformado, você gasta influência (a espinha da caveira), e gasta mais rápido perto da hivemind. Destrua os dois núcleos e absorva a hivemind para vencer.</p>
+  <h3>Na tela</h3>
+  <dl>
+    <dt>Caveira</dt><dd>sua vida</dd>
+    <dt>Espinha</dt><dd>influência: gasta enquanto você está transformado, mais rápido perto da hivemind, e volta na forma inicial</dd>
+    <dt>Mapa</dt><dd>você é o ponto vermelho</dd>
+  </dl>
+  <p>No toque, os botões na tela fazem o mesmo. No controle, A pula, X ataca, B ou Y absorve e Start pausa. Só a forma aquática não se machuca na água.</p>
   <form method="dialog"><button class="pill">Fechar</button></form>
 </dialog>
 <dialog id="credits" aria-labelledby="cred-t">

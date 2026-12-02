@@ -108,6 +108,9 @@ writeFileSync(
 const br = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
 const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
 const wasm = readFileSync("build/core.wasm");
-console.log(
-  `html ${kb(br(html))} br · js ${kb(br(js.outputFiles[0].contents))} br · wasm ${kb(br(wasm))} br`,
-);
+const sizes = { html: br(html), js: br(js.outputFiles[0].contents), wasm: br(wasm) };
+console.log(`html ${kb(sizes.html)} br · js ${kb(sizes.js)} br · wasm ${kb(sizes.wasm)} br`);
+// Orçamento do AGENTS.md: estourar quebra o build (mudar o limite pede ADR)
+const BUDGET = { js: 8 * 1024, wasm: 12 * 1024 };
+for (const [k, max] of Object.entries(BUDGET))
+  if (sizes[k] > max) throw new Error(`${k} com ${kb(sizes[k])} br passa do orçamento de ${kb(max)}`);

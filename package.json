@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.mjs",
     "e2e": "node test/e2e.mjs",
-    "check": "biome check . && tsc --noEmit && node --test test/*.test.mjs"
+    "check": "biome check . && tsc --noEmit && node --test test/*.test.mjs && node test/playthrough.mjs"
   },
   "allowScripts": {
     "esbuild": true,
