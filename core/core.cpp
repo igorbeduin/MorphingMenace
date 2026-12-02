@@ -2,8 +2,10 @@
 // O host (web/main.ts) só entrega entrada, pede step() a 120 Hz e copia o buffer de instâncias
 // de render() para a GPU. Comportamento portado de src/*.cpp (2019); os desvios intencionais
 // estão em docs/architecture/002-diferencas-do-original.md.
+#include "abi.h"
 #include "gen/atlas.gen.h"
 #include "gen/map.gen.h"
+#include "gen/sfx.gen.h"
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -37,47 +39,65 @@ static constexpr float G = 1280.f;              // 5/quadro no original, a ~256 
 static constexpr float G_WATER = G * (1.f - 1.f / 1.33f);
 static constexpr float MAX_FALL = 600.f, MAX_WATER = 100.f;
 static constexpr float WALK = 200.f;
-static constexpr float VIEW_H = 600.f;
-static constexpr float WORLD_W = 6208.f, WORLD_H = 3968.f;
 static constexpr float LUNGE = 300.f, LUNGE_CD = .40f, LUNGE_ACTIVE = .45f;
 static constexpr float COYOTE = .08f, JUMP_BUF = .1f;
-static constexpr int INFL_MAX = 100000;
 static constexpr float INFL_RATE = 250.f;       // por segundo, multiplicado pelo fator de proximidade
 static constexpr float HATCH_SHOW = .9f, HATCH_ALL = 1.2f;
 
-enum { IN_LEFT = 1, IN_RIGHT = 2, IN_UP = 4, IN_DOWN = 8, IN_JUMP = 16, IN_ATTACK = 32, IN_ABSORB = 64 };
-enum Form { BABY, ADULT, FISH };
-enum PState { P_IDLE, P_WALK, P_JUMP, P_FALL, P_ABSORB, P_ATTACK, P_HURT };
-enum Type : u8 { T_NONE, T_ENTO1, T_DEAD, T_ENTO2, T_BOSS, T_CORE, T_ACID, T_FX };
 enum EState : u8 { E_REST, E_MOVE, E_CHASE, E_ATTACK };
-enum Status { PLAYING, LOST, WON };
-enum Sfx {
-  SX_E_IDLE1, SX_E_IDLE2, SX_E_WALK, SX_E_ATK, SX_E_HURT, SX_SWIM, SX_B_HURT, SX_B_WALK1, SX_B_WALK2,
-  SX_A_WALK, SX_A_ATK1, SX_A_ATK2, SX_A_HURT, SX_A_JUMP, SX_B_DEATH
-};
+static constexpr float VIEW_H = ABI_VIEW_H;
+static constexpr int INFL_MAX = ABI_INFL_MAX;
+
+// Caverna da hivemind. A arte do chefe (1024²) é a própria caverna: a caixa dela define onde a
+// luta acontece, e o centro dela é de onde a influência se espalha.
+namespace arena {
+constexpr float X = 3525, Y = 2280, SIZE = 1024;
+constexpr float HEART_X = X + SIZE / 2, HEART_Y = Y + SIZE / 2;  // 4037, 2792
+// distância inicial do original (o boss ainda estava em 0,0): fator 1 até aqui, mais rápido perto
+constexpr float INFL_REF = 1075;
+constexpr float MUSIC_X0 = 3835, MUSIC_X1 = 4835, MUSIC_Y0 = 2685, MUSIC_Y1 = 3340;
+}  // namespace arena
+
+// Ajustes de cada inimigo, num lugar só (valores do original convertidos para px/s)
+namespace ento1 {  // inimigo de ataque
+constexpr float SEE_X = 300, SEE_Y = 120;     // enxerga o jogador dentro desta caixa
+constexpr float WALK = 120, CHASE = 190;      // patrulha e perseguição, px/s
+constexpr float PATROL = 250, REST = 2;       // anda 250 px, descansa 2 s
+constexpr float REACH = 38 + 15;              // distância do centro em que para e bate
+constexpr float HIT_W = 77, HIT_H = 130;      // caixa do golpe, à frente do centro
+constexpr int DMG = 10;
+constexpr float PUSH = 50, KNOCK = 65;        // empurra o jogador; é empurrado ao apanhar
+}  // namespace ento1
+namespace ento2 {  // peixe
+constexpr float SWIM = 150, PATROL = 400, LINE_Y = 1305.f + 51.f + 15.f, BOB = 20;
+}  // namespace ento2
+namespace acid {  // tiro dos núcleos
+constexpr float EVERY = 2, SPEED = 200, LIFE = 10, PUSH = 25;
+constexpr int DMG = 5;
+}  // namespace acid
 
 // ------------------------------------------------------------------ mapa
 static inline bool bit(const u8* a, int i) { return (a[i >> 3] >> (i & 7)) & 1; }
 static bool solid(int tx, int ty) {
-  if (tx < 0 || tx >= 96 || ty >= 64) return true;
+  if (tx < 0 || tx >= MAP_W || ty >= MAP_H) return true;
   // As paredes laterais do mapa só começam na linha 2. Escalando a parede com botes dava para
   // passar por cima dela, cair do lado de fora e andar invisível por baixo do mundo. Elas
   // continuam até o teto, e o teto fica uma célula acima do mapa (a câmera não sobe além de 0).
-  if (ty < 2 && (tx < 3 || tx > 88)) return true;
+  if (ty < 2 && (tx < 3 || tx > MAP_W - 8)) return true;
   if (ty < -1) return true;
   if (ty < 0) return false;
-  return bit(MAP_BITS, ty * 96 + tx);
+  return bit(MAP_BITS, ty * MAP_W + tx);
 }
 static bool water(float x, float y) {
-  int tx = floori(x / 32.f), ty = floori(y / 32.f);
-  if (tx < 0 || ty < 0 || tx >= 192 || ty >= 128) return false;
-  return bit(WATER_BITS, ty * 192 + tx);
+  int tx = floori(x / WATER_CELL), ty = floori(y / WATER_CELL);
+  if (tx < 0 || ty < 0 || tx >= WATER_W || ty >= WATER_H) return false;
+  return bit(WATER_BITS, ty * WATER_W + tx);
 }
 
 struct Body { float cx, by, w, h; };  // centro-x, base-y
 static bool hits(const Body& b) {
-  int x0 = floori((b.cx - b.w * .5f) / 64.f), x1 = floori((b.cx + b.w * .5f - .01f) / 64.f);
-  int y0 = floori((b.by - b.h) / 64.f), y1 = floori((b.by - .01f) / 64.f);
+  int x0 = floori((b.cx - b.w * .5f) / TILE), x1 = floori((b.cx + b.w * .5f - .01f) / TILE);
+  int y0 = floori((b.by - b.h) / TILE), y1 = floori((b.by - .01f) / TILE);
   for (int y = y0; y <= y1; y++)
     for (int x = x0; x <= x1; x++)
       if (solid(x, y)) return true;
@@ -87,8 +107,8 @@ static bool moveX(Body& b, float dx) {
   float cx0 = b.cx;
   b.cx += dx;
   if (!hits(b)) return false;
-  if (dx > 0) b.cx = floori((b.cx + b.w * .5f - .01f) / 64.f) * 64.f - b.w * .5f;
-  else b.cx = (floori((b.cx - b.w * .5f) / 64.f) + 1) * 64.f + b.w * .5f;
+  if (dx > 0) b.cx = floori((b.cx + b.w * .5f - .01f) / TILE) * (float)TILE - b.w * .5f;
+  else b.cx = (floori((b.cx - b.w * .5f) / TILE) + 1) * (float)TILE + b.w * .5f;
   // canto: volta para onde estava (antes voltava dx a partir do ponto já ajustado, e um empurrão
   // maior que uma célula deixava o corpo 1 px dentro da rocha)
   if (hits(b)) b.cx = cx0;
@@ -97,8 +117,8 @@ static bool moveX(Body& b, float dx) {
 static bool moveY(Body& b, float dy) {
   b.by += dy;
   if (!hits(b)) return false;
-  if (dy > 0) b.by = floori((b.by - .01f) / 64.f) * 64.f;
-  else b.by = (floori((b.by - b.h) / 64.f) + 1) * 64.f + b.h;
+  if (dy > 0) b.by = floori((b.by - .01f) / TILE) * (float)TILE;
+  else b.by = (floori((b.by - b.h) / TILE) + 1) * (float)TILE + b.h;
   return true;
 }
 // Ao trocar de corpo num lugar apertado, procura o espaço livre mais próximo.
@@ -125,6 +145,9 @@ static void play(Anim& an, int a, int b, float ft) {
   if (an.a != a || an.b != b) { an.a = (u8)a; an.b = (u8)b; an.f = (u8)a; an.t = 0; }
   an.ft = ft;
 }
+// Força o próximo play() a recomeçar do primeiro quadro, mesmo que a faixa seja a mesma
+// (dor e ataque repetidos precisam tocar de novo do começo).
+static void restart(Anim& an) { an.a = 255; }
 // devolve true quando o quadro muda
 static bool tick(Anim& an) {
   an.t += DT;
@@ -161,16 +184,16 @@ struct Player {
 } P;
 
 static float camX, camY, pcamX, pcamY, viewW = 1024.f;
-static float waveT, easeT, hudBlink, hudTilt, boneT, inflRef, timeS;
-static int status, cores, music, hits_taken, absorbs;
+static float waveT, easeT, hudBlink, hudTilt, boneT, timeS;
+static int status, cores, coresMax, music, hits_taken, absorbs;
 static bool bossOpen;
 
-static u8 sfxBuf[32];
+static u8 sfxBuf[ABI_SFX_MAX];
 static int sfxN;
 static bool onScreen(float x, float y) {
   return x >= camX && x <= camX + viewW && y >= camY && y <= camY + VIEW_H;
 }
-static void sfx(int id) { if (sfxN < 32) sfxBuf[sfxN++] = (u8)id; }
+static void sfx(int id) { if (sfxN < ABI_SFX_MAX) sfxBuf[sfxN++] = (u8)id; }
 static void sfxAt(int id, const Body& b) { if (onScreen(b.cx, b.by - b.h * .5f)) sfx(id); }
 
 static Ent* spawn(Type t, float cx, float by, float w, float h, int sheet) {
@@ -197,36 +220,44 @@ static void fx(int sheet, float cx, float by, int a, int b, float ft, bool flip)
 }
 
 // ------------------------------------------------------------------ jogador
-static void setBody(int form) {
-  static const float W[3] = {36, 60, 56}, H[3] = {50, 112, 44};
+static constexpr float FORM_W[3] = {36, 60, 56}, FORM_H[3] = {50, 112, 44};
+// Único lugar que troca o corpo do jogador. `center`: mantém o meio do corpo (entrar ou sair do
+// peixe, que nada pelo centro); senão mantém o pé onde está.
+static void setForm(int form, bool center) {
   float mid = P.b.by - P.b.h * .5f;
-  P.b.w = W[form];
-  P.b.h = H[form];
-  if (P.form == FISH || form == FISH) P.b.by = mid + P.b.h * .5f;
+  P.b.w = FORM_W[form];
+  P.b.h = FORM_H[form];
+  if (center) P.b.by = mid + P.b.h * .5f;
   P.form = form;
   unstick(P.b);
 }
+static void setBody(int form) { setForm(form, P.form == FORM_FISH || form == FORM_FISH); }
 static void toBaby() {
-  if (P.form == BABY) return;
-  setBody(BABY);
-  P.st = P_IDLE;
+  if (P.form == FORM_BABY) return;
+  setBody(FORM_BABY);
+  P.st = PS_IDLE;
 }
 static bool wetAt(const Body& b) { return water(b.cx, b.by - b.h * .5f); }
 
-static void hurt(int dmg, float from, float push) {
-  if (P.iframe > 0 || P.hatch > 0 || P.dead > 0 || status != PLAYING) return;
+// Todo dano ao jogador passa por aqui (golpe, ácido, água)
+static void takeDamage(int dmg) {
   P.hp -= dmg;
   hits_taken++;
-  P.st = P_HURT;
-  P.iframe = .35f;
-  P.an.a = 255;
-  moveX(P.b, from > P.b.cx ? -push : push);
-  sfx(P.form == ADULT ? SX_A_HURT : SX_B_HURT);
+  P.st = PS_HURT;
+  P.iframe = maxf(P.iframe, .35f);  // sem isso o estado voltava a IDLE no mesmo passo
+  restart(P.an);
+  sfx(P.form == FORM_ADULT ? SX_A_HURT : SX_B_HURT);
   hudTilt = .12f;
   boneT = 1.6f;
 }
+// golpe vindo de `from`: empurra para longe
+static void hurt(int dmg, float from, float push) {
+  if (P.iframe > 0 || P.hatch > 0 || P.dead > 0 || status != ST_PLAYING) return;
+  takeDamage(dmg);
+  moveX(P.b, from > P.b.cx ? -push : push);
+}
 static void lunge() {
-  P.st = P_ABSORB;
+  P.st = PS_ABSORB;
   P.lungeT = LUNGE_ACTIVE;
   P.lungeCd = LUNGE_CD;
   P.vx = P.flip ? -LUNGE : LUNGE;
@@ -251,17 +282,13 @@ static void absorb(Ent& e) {
     P.hatch = HATCH_ALL;
     return;
   }
-  int form = e.type == T_ENTO2 ? FISH : ADULT;
+  int form = e.type == T_ENTO2 ? FORM_FISH : FORM_ADULT;
   fx(S_MORPH, ex, e.type == T_ENTO2 ? ey + 60 : ey + 8, 0, 5, .2f, P.flip);
   e.type = T_NONE;
   P.b.cx = ex;
   P.b.by = ey;
-  P.form = form;
-  static const float W[3] = {36, 60, 56}, H[3] = {50, 112, 44};
-  P.b.w = W[form];
-  P.b.h = H[form];
-  unstick(P.b);
-  P.st = P_IDLE;
+  setForm(form, false);
+  P.st = PS_IDLE;
   P.hatch = HATCH_ALL;
   P.iframe = HATCH_ALL;
 }
@@ -276,7 +303,7 @@ static void damageEnt(Ent& e, int dmg) {
       return;
     }
     sfxAt(SX_E_HURT, e.b);
-    moveX(e.b, P.b.cx > e.b.cx ? -65.f : 65.f);
+    moveX(e.b, P.b.cx > e.b.cx ? -ento1::KNOCK : ento1::KNOCK);
     e.st = E_REST;
   } else if (e.type == T_CORE && e.hp <= 0) {
     fx(S_MORPH, e.b.cx, e.b.by + 40, 4, 5, .2f, false);
@@ -308,21 +335,21 @@ static void stepPlayer(u32 held, u32 pressed) {
     P.dead -= DT;
     play(P.an, 19, 21, .3f);
     if (P.an.f < 21) tick(P.an);
-    if (P.dead <= 0) status = LOST;
+    if (P.dead <= 0) status = ST_LOST;
     P.vy = minf(P.vy + G * DT, MAX_FALL);
     moveY(P.b, P.vy * DT);
     return;
   }
   if (P.won > 0) {
     P.won -= DT;
-    if (P.won <= 0) status = WON;
+    if (P.won <= 0) status = ST_WON;
     return;
   }
 
   // influência da hivemind
-  if (P.form != BABY) {
-    float dx = P.b.cx - 4037.f, dy = P.b.by - 2792.f;
-    float k = inflRef / maxf(1.f, sqrtf_(dx * dx + dy * dy));
+  if (P.form != FORM_BABY) {
+    float dx = P.b.cx - arena::HEART_X, dy = P.b.by - arena::HEART_Y;
+    float k = arena::INFL_REF / maxf(1.f, sqrtf_(dx * dx + dy * dy));
     P.infl -= INFL_RATE * maxf(1.f, __builtin_ceilf(k)) * DT;
     if (P.infl <= 0) { P.infl = 0; toBaby(); }
   } else if (P.infl < INFL_MAX) {
@@ -332,32 +359,25 @@ static void stepPlayer(u32 held, u32 pressed) {
   }
   // dano da água
   P.wet += DT;
-  if (P.inWater && P.form != FISH && P.hatch <= 0) {
+  if (P.inWater && P.form != FORM_FISH && P.hatch <= 0) {
     toBaby();
     if (P.wet >= .5f) {
       P.wet = 0;
-      P.hp -= 10;
-      hits_taken++;
-      sfx(SX_B_HURT);
-      hudTilt = .12f;
-      boneT = 1.6f;
-      P.st = P_HURT;
-      P.iframe = maxf(P.iframe, .35f);  // sem isso o estado voltava a IDLE no mesmo passo
-      P.an.a = 255;
+      takeDamage(10);  // já na forma inicial (toBaby acima): som de dano dela
     }
   }
   if (P.hp <= 0) {
     P.hp = 0;
     toBaby();
     P.dead = 1.1f;
-    P.an.a = 255;
+    restart(P.an);
     P.vx = 0;
     sfx(SX_B_DEATH);
     return;
   }
 
-  bool swim = P.form == FISH && P.inWater;
-  bool ctl = P.st != P_ABSORB && P.hatch <= 0;
+  bool swim = P.form == FORM_FISH && P.inWater;
+  bool ctl = P.st != PS_ABSORB && P.hatch <= 0;
   P.moved = false;
   float mx = 0;
   if (ctl) {
@@ -373,17 +393,17 @@ static void stepPlayer(u32 held, u32 pressed) {
     bool nearTop = surf && !water(P.b.cx, P.b.by - P.b.h - 26.f);
     if (surf) {
       // salto na superfície; mais fundo, segurar pulo sobe devagar
-      if (nearTop && P.jbuf > 0 && P.vy > -300.f) { P.vy = -560.f; P.jbuf = 0; P.st = P_JUMP; }
+      if (nearTop && P.jbuf > 0 && P.vy > -300.f) { P.vy = -560.f; P.jbuf = 0; P.st = PS_JUMP; }
       else if (P.inWater && !swim && (held & (IN_JUMP | IN_UP)) && P.vy > -MAX_WATER) P.vy = -MAX_WATER;
-    } else if (P.jbuf > 0 && P.coyote > 0 && P.form != FISH && P.st != P_HURT && P.st != P_ATTACK) {
-      P.vy = P.form == ADULT ? -850.f : -800.f;
-      P.st = P_JUMP;
+    } else if (P.jbuf > 0 && P.coyote > 0 && P.form != FORM_FISH && P.st != PS_HURT && P.st != PS_ATTACK) {
+      P.vy = P.form == FORM_ADULT ? -850.f : -800.f;
+      P.st = PS_JUMP;
       P.jbuf = P.coyote = 0;
       P.ground = false;
-      if (P.form == ADULT) sfx(SX_A_JUMP);
+      if (P.form == FORM_ADULT) sfx(SX_A_JUMP);
     }
-    if ((pressed & IN_ATTACK) && P.form == ADULT && P.st != P_ATTACK) {
-      P.st = P_ATTACK;
+    if ((pressed & IN_ATTACK) && P.form == FORM_ADULT && P.st != PS_ATTACK) {
+      P.st = PS_ATTACK;
       P.atkT = .2f;
       attackBox();
       sfx(absorbs & 1 ? SX_A_ATK1 : SX_A_ATK2);
@@ -401,7 +421,7 @@ static void stepPlayer(u32 held, u32 pressed) {
     if (P.vy > MAX_WATER) P.vy -= (P.vy - MAX_WATER) * minf(1.f, 10.f * DT);
   } else P.vy = minf(P.vy + G * DT, MAX_FALL);
 
-  if (P.vx != 0 && moveX(P.b, P.vx * DT)) { P.vx = 0; if (P.st == P_ABSORB) P.st = P_FALL; }
+  if (P.vx != 0 && moveX(P.b, P.vx * DT)) { P.vx = 0; if (P.st == PS_ABSORB) P.st = PS_FALL; }
   float vy0 = P.vy;
   P.ground = false;
   if (P.vy != 0 && moveY(P.b, P.vy * DT)) {
@@ -412,57 +432,57 @@ static void stepPlayer(u32 held, u32 pressed) {
   P.coyote = P.ground ? COYOTE : P.coyote - DT;
 
   // agarrar
-  if (P.st == P_ABSORB) {
+  if (P.st == PS_ABSORB) {
     for (int i = 0; i < NE; i++) {
       Ent& e = E[i];
       if (e.type == T_NONE || e.type == T_FX || e.type == T_ACID) continue;
       if (!overlap(P.b.cx - 25, P.b.by - P.b.h, 50, P.b.h, e.b.cx - e.b.w * .5f, e.b.by - e.b.h, e.b.w, e.b.h)) continue;
       if (absorbable(e)) { absorb(e); return; }
-      if (e.type == T_ENTO1 || e.type == T_CORE) { P.st = P_FALL; P.vx = 0; break; }
+      if (e.type == T_ENTO1 || e.type == T_CORE) { P.st = PS_FALL; P.vx = 0; break; }
     }
-    if (P.st == P_ABSORB && (P.lungeT <= 0 || P.ground)) P.st = P_FALL;
+    if (P.st == PS_ABSORB && (P.lungeT <= 0 || P.ground)) P.st = PS_FALL;
   }
 
   // estado e animação
-  if (P.st == P_ATTACK) { P.atkT -= DT; if (P.atkT <= 0) P.st = P_IDLE; }
-  if (P.st == P_HURT) {
-    if (P.iframe <= .2f) P.st = P_IDLE;
+  if (P.st == PS_ATTACK) { P.atkT -= DT; if (P.atkT <= 0) P.st = PS_IDLE; }
+  if (P.st == PS_HURT) {
+    if (P.iframe <= .2f) P.st = PS_IDLE;
   }
-  if (P.st != P_ATTACK && P.st != P_HURT && P.st != P_ABSORB) {
-    if (P.ground || P.coyote > .04f) P.st = P.moved ? P_WALK : P_IDLE;
-    else if (swim) P.st = P.moved ? P_WALK : P_IDLE;
-    else P.st = P.vy < 0 ? P_JUMP : P_FALL;
+  if (P.st != PS_ATTACK && P.st != PS_HURT && P.st != PS_ABSORB) {
+    if (P.ground || P.coyote > .04f) P.st = P.moved ? PS_WALK : PS_IDLE;
+    else if (swim) P.st = P.moved ? PS_WALK : PS_IDLE;
+    else P.st = P.vy < 0 ? PS_JUMP : PS_FALL;
   }
-  if (P.form == BABY) {
+  if (P.form == FORM_BABY) {
     switch (P.st) {
-      case P_WALK: play(P.an, 3, 15, .05f); break;
-      case P_JUMP: case P_ABSORB: play(P.an, 7, 9, .1f); break;
-      case P_FALL: play(P.an, 11, 12, .1f); break;
-      case P_HURT: play(P.an, 16, 18, .08f); break;
+      case PS_WALK: play(P.an, 3, 15, .05f); break;
+      case PS_JUMP: case PS_ABSORB: play(P.an, 7, 9, .1f); break;
+      case PS_FALL: play(P.an, 11, 12, .1f); break;
+      case PS_HURT: play(P.an, 16, 18, .08f); break;
       default: play(P.an, 0, 2, .1f);
     }
-  } else if (P.form == ADULT) {
+  } else if (P.form == FORM_ADULT) {
     switch (P.st) {
-      case P_WALK: play(P.an, 2, 5, .1f); break;
-      case P_JUMP: case P_FALL: play(P.an, 15, 16, .1f); break;
-      case P_ATTACK: play(P.an, 6, 9, .05f); break;
-      case P_HURT: play(P.an, 10, 11, .07f); break;
+      case PS_WALK: play(P.an, 2, 5, .1f); break;
+      case PS_JUMP: case PS_FALL: play(P.an, 15, 16, .1f); break;
+      case PS_ATTACK: play(P.an, 6, 9, .05f); break;
+      case PS_HURT: play(P.an, 10, 11, .07f); break;
       default: play(P.an, 0, 1, .3f);
     }
   } else if (P.moved) play(P.an, 0, 5, .15f);
   else play(P.an, 0, 1, .25f);
-  if (tick(P.an) && P.st == P_WALK) {
-    if (P.form == BABY && P.an.f == 6) sfx(SX_B_WALK1);
-    if (P.form == BABY && P.an.f == 11) sfx(SX_B_WALK2);
-    if (P.form == ADULT && (P.an.f == 3 || P.an.f == 5)) sfx(SX_A_WALK);
-    if (P.form == FISH && P.an.f == 1) sfx(SX_SWIM);
+  if (tick(P.an) && P.st == PS_WALK) {
+    if (P.form == FORM_BABY && P.an.f == 6) sfx(SX_B_WALK1);
+    if (P.form == FORM_BABY && P.an.f == 11) sfx(SX_B_WALK2);
+    if (P.form == FORM_ADULT && (P.an.f == 3 || P.an.f == 5)) sfx(SX_A_WALK);
+    if (P.form == FORM_FISH && P.an.f == 1) sfx(SX_SWIM);
   }
 
   // trilha
   float y = P.b.by - P.b.h * .5f, x = P.b.cx;
-  if (x > 3835 && x < 4835 && y > 2685 && y < 3340) music = 4;
-  else if (y < 1303) { if (P.form == BABY) music = 1; else if (P.form == ADULT) music = 2; }
-  else if (P.form == BABY && x > 1370 && x < 6320 && y < 2709) music = 3;
+  if (x > arena::MUSIC_X0 && x < arena::MUSIC_X1 && y > arena::MUSIC_Y0 && y < arena::MUSIC_Y1) music = MUS_BOSS;
+  else if (y < 1303) { if (P.form == FORM_BABY) music = MUS_BABY; else if (P.form == FORM_ADULT) music = MUS_ADULT; }
+  else if (P.form == FORM_BABY && x > 1370 && x < 6320 && y < 2709) music = MUS_WATER;
 }
 
 // ------------------------------------------------------------------ inimigos
@@ -470,19 +490,19 @@ static void stepEnto1(Ent& e) {
   e.vy = minf(e.vy + G * DT, MAX_FALL);
   if (moveY(e.b, e.vy * DT)) e.vy = 0;
   float dx = P.b.cx - e.b.cx, dy = (P.b.by - P.b.h * .5f) - (e.b.by - 76.f);
-  bool see = P.dead <= 0 && absf(dx) < 300.f && absf(dy) < 120.f;
+  bool see = P.dead <= 0 && absf(dx) < ento1::SEE_X && absf(dy) < ento1::SEE_Y;
   switch (e.st) {
     case E_REST:
       play(e.an, 7, 8, .1f);
       e.rest += DT;
       if (see) { e.st = E_CHASE; sfxAt(SX_E_IDLE1, e.b); }
-      else if (e.rest >= 2.f) { e.st = E_MOVE; e.dist = 250; e.flip = e.dirx < 0; sfxAt(SX_E_IDLE2, e.b); }
+      else if (e.rest >= ento1::REST) { e.st = E_MOVE; e.dist = ento1::PATROL; e.flip = e.dirx < 0; sfxAt(SX_E_IDLE2, e.b); }
       break;
     case E_MOVE:
       play(e.an, 13, 16, .2f);
       if (see) { e.st = E_CHASE; sfxAt(SX_E_IDLE1, e.b); break; }
-      moveX(e.b, e.dirx * 120.f * DT);
-      e.dist -= 120.f * DT;
+      moveX(e.b, e.dirx * ento1::WALK * DT);
+      e.dist -= ento1::WALK * DT;
       if (e.dist <= 5) { e.rest = 0; e.st = E_REST; e.dirx = -e.dirx; }
       break;
     case E_CHASE:
@@ -490,16 +510,17 @@ static void stepEnto1(Ent& e) {
       if (!see) { e.st = E_REST; e.rest = 0; break; }
       e.dirx = dx < 0 ? -1 : 1;
       e.flip = dx < 0;
-      if (absf(dx) - 38.f > 15.f) moveX(e.b, e.dirx * 190.f * DT);
-      else { e.st = E_ATTACK; e.hitDone = false; e.an.a = 255; }
+      if (absf(dx) > ento1::REACH) moveX(e.b, e.dirx * ento1::CHASE * DT);
+      else { e.st = E_ATTACK; e.hitDone = false; restart(e.an); }
       break;
     case E_ATTACK:
       play(e.an, 0, 6, .06f);
       if (e.an.f == 4 && !e.hitDone) {
         e.hitDone = true;
         sfxAt(SX_E_ATK, e.b);
-        float x = e.flip ? e.b.cx - 77 : e.b.cx;
-        if (overlap(x, e.b.by - 130, 77, 130, P.b.cx - P.b.w * .5f, P.b.by - P.b.h, P.b.w, P.b.h)) hurt(10, e.b.cx, 50);
+        float x = e.flip ? e.b.cx - ento1::HIT_W : e.b.cx;
+        if (overlap(x, e.b.by - ento1::HIT_H, ento1::HIT_W, ento1::HIT_H, P.b.cx - P.b.w * .5f, P.b.by - P.b.h, P.b.w, P.b.h))
+          hurt(ento1::DMG, e.b.cx, ento1::PUSH);
       }
       if (e.an.f == 6 && e.an.t > .05f) { e.st = E_REST; e.rest = 0; }
       break;
@@ -510,7 +531,7 @@ static void stepEnts() {
   easeT += DT * .8f;
   if (easeT >= 2) easeT -= 2;
   float tri = easeT < 1 ? easeT : 2 - easeT;
-  float bob = 20.f * tri * tri * (3 - 2 * tri);
+  float bob = ento2::BOB * tri * tri * (3 - 2 * tri);
   for (int i = 0; i < NE; i++) {
     Ent& e = E[i];
     if (e.type == T_NONE) continue;
@@ -526,17 +547,18 @@ static void stepEnts() {
       case T_ENTO2:
         play(e.an, 0, 3, .15f);
         if (tick(e.an) && e.an.f == 0) sfxAt(SX_SWIM, e.b);
-        if (moveX(e.b, e.dirx * 150.f * DT)) e.dist = 0;
-        e.dist -= 150.f * DT;
-        if (e.dist <= 5) { e.dirx = -e.dirx; e.dist = 400; }
+        if (moveX(e.b, e.dirx * ento2::SWIM * DT)) e.dist = 0;
+        e.dist -= ento2::SWIM * DT;
+        if (e.dist <= 5) { e.dirx = -e.dirx; e.dist = ento2::PATROL; }
         e.flip = e.dirx > 0;
-        e.b.by = 1305.f + 51.f + 15.f + bob;
+        e.b.by = ento2::LINE_Y + bob;
         break;
       case T_BOSS: {
-        bool inside = P.b.cx > 3525 && P.b.cx < 4549 && P.b.by > 2280 && P.b.by < 3304 && P.dead <= 0;
+        bool inside = P.b.cx > arena::X && P.b.cx < arena::X + arena::SIZE && P.b.by > arena::Y &&
+                      P.b.by < arena::Y + arena::SIZE && P.dead <= 0;
         if (inside && cores > 0) {
           waveT += DT;
-          if (waveT >= 2.f) {
+          if (waveT >= acid::EVERY) {
             waveT = 0;
             for (int k = 0; k < NE; k++) {
               if (E[k].type != T_CORE) continue;
@@ -545,8 +567,8 @@ static void stepEnts() {
               if (!a) break;
               float vx = P.b.cx - sx, vy = P.b.by - P.b.h * .5f - sy;
               float l = maxf(1.f, sqrtf_(vx * vx + vy * vy));
-              a->vx = vx / l * 200.f;
-              a->vy = vy / l * 200.f;
+              a->vx = vx / l * acid::SPEED;
+              a->vy = vy / l * acid::SPEED;
               a->an = {0, 1, 0, 0, .5f};
               break;
             }
@@ -559,9 +581,9 @@ static void stepEnts() {
         tick(e.an);
         e.b.cx += e.vx * DT;
         e.b.by += e.vy * DT;
-        if (e.age > 10) e.type = T_NONE;
+        if (e.age > acid::LIFE) e.type = T_NONE;
         else if (P.dead <= 0 && overlap(e.b.cx - 12, e.b.by - 16, 24, 16, P.b.cx - P.b.w * .5f, P.b.by - P.b.h, P.b.w, P.b.h)) {
-          hurt(5, e.b.cx, 25);
+          hurt(acid::DMG, e.b.cx, acid::PUSH);
           e.type = T_NONE;
         }
         break;
@@ -572,6 +594,47 @@ static void stepEnts() {
       default: break;
     }
   }
+}
+
+// ------------------------------------------------------------------ população
+// Protótipo por tipo: corpo, folha do atlas, vida e animação inicial. As posições de SPAWNS são as
+// do original (canto de cima à esquerda do sprite); somadas ao desvio (ox, oy) dão centro e pé.
+struct Proto { u16 sheet; float w, h, ox, oy; int hp, maxhp; Anim an; bool flip; float dist; };
+static const Proto PROTO[] = {
+  {},                                                                       // T_NONE
+  {S_ENTO1, 64, 107, 77, 153, 30, 30, {7, 8, 7, 0, .1f}, false, 0},        // T_ENTO1
+  {S_ENTO1, 110, 40, 77, 153, 1, 2, {12, 12, 12, 0, 1}, true, 0},          // T_DEAD
+  {S_ENTO2, 50, 34, 51, 0, 1, 100, {0, 0, 0, 0, 1}, false, ento2::PATROL}, // T_ENTO2 (nada na linha y)
+  {S_BOSS, 123, 123, 0, 0, 101, 101, {0, 0, 0, 0, 1}, false, 0},           // T_BOSS
+  {S_CORE, 46, 62, 38.6f, 70, 100, 100, {0, 0, 0, 0, 1}, false, 0},        // T_CORE
+};
+static constexpr float START_X = 325, START_Y = 1051;
+struct Spawn { Type t; float x, y, dirx; };
+// Ordem do original, menos o boss: lá ele vinha por último e ficava na frente do jogador.
+static const Spawn SPAWNS[] = {
+  {T_BOSS, 3777, 2934, 1},
+  {T_CORE, 3945, 2930, 0}, {T_CORE, 4035, 2804, 1},  // dirx do núcleo: 0 = inclinado, 1 = em pé
+  {T_DEAD, 500, 850, 1}, {T_DEAD, 2225, 762, 1}, {T_DEAD, 5111, 2710, 1},
+  {T_DEAD, 5211, 2710, 1}, {T_DEAD, 5311, 2810, 1}, {T_DEAD, 5411, 2810, 1},
+  {T_ENTO1, 1150, 900, 1}, {T_ENTO1, 1707, 900, 1},
+  {T_ENTO2, 2662, 1371, 1}, {T_ENTO2, 1789, 1371, 1}, {T_ENTO2, 4899, 1371, 1},
+};
+static void populate() {
+  for (const Spawn& s : SPAWNS) {
+    const Proto& p = PROTO[s.t];
+    Ent* e = spawn(s.t, s.x + p.ox, s.y + p.oy, p.w, p.h, p.sheet);
+    if (!e) continue;
+    e->hp = p.hp;
+    e->maxhp = p.maxhp;
+    e->an = p.an;
+    e->flip = p.flip;
+    e->dist = p.dist;
+    e->dirx = s.dirx;
+    // os que andam no chão começam fora da rocha (as posições do original encostam nela)
+    if (s.t == T_ENTO1 || s.t == T_DEAD) { unstick(e->b); e->px = e->b.cx; e->py = e->b.by; }
+  }
+  for (const Spawn& s : SPAWNS) if (s.t == T_CORE) cores++;
+  coresMax = cores;
 }
 
 // ------------------------------------------------------------------ câmera
@@ -595,44 +658,26 @@ EXPORT(set_view) __attribute__((optnone, noinline)) void set_view(float w) {
   u32 bits;
   memcpy(&bits, &w, 4);
   if ((bits & 0x7f800000u) == 0x7f800000u) return;
-  viewW = clampf(w, 640, 1400);
+  viewW = clampf(w, ABI_VIEW_MIN, ABI_VIEW_MAX);
   camX = pcamX = clampf(camX, 0, WORLD_W - viewW);
 }
 EXPORT(init) void init(float vw) {
   memset(E, 0, sizeof E);
   memset(&P, 0, sizeof P);
-  status = PLAYING;
+  status = ST_PLAYING;
   sfxN = 0;
-  music = 1;
-  cores = 2;
+  music = MUS_BABY;
+  cores = 0;  // populate() conta
   hits_taken = absorbs = 0;
   bossOpen = false;
   waveT = easeT = hudBlink = hudTilt = boneT = timeS = 0;
-  P.b = {325, 1051, 36, 50};
-  P.px = 325;
-  P.py = 1051;
+  P.b = {START_X, START_Y, FORM_W[FORM_BABY], FORM_H[FORM_BABY]};
+  P.px = START_X;
+  P.py = START_Y;
   P.hp = 100;
   P.infl = INFL_MAX;
   P.an = {0, 2, 0, 0, .1f};
-  inflRef = 1075.f;  // distância inicial do original (o boss ainda estava em 0,0)
-  static const float DEAD[6][2] = {{500, 850}, {2225, 762}, {5111, 2710}, {5211, 2710}, {5311, 2810}, {5411, 2810}};
-  // ordem do original: boss por último na frente; aqui ele vem antes para não cobrir o jogador
-  if (Ent* e = spawn(T_BOSS, 3777, 2934, 123, 123, S_BOSS)) e->hp = e->maxhp = 101;
-  static const float CORE[2][2] = {{3945, 2930}, {4035, 2804}};
-  for (int i = 0; i < 2; i++)
-    if (Ent* e = spawn(T_CORE, CORE[i][0] + 38.6f, CORE[i][1] + 70, 46, 62, S_CORE)) { e->hp = e->maxhp = 100; e->dirx = i; }
-  for (int i = 0; i < 6; i++)
-    if (Ent* e = spawn(T_DEAD, DEAD[i][0] + 77, DEAD[i][1] + 153, 110, 40, S_ENTO1)) {
-      e->hp = 1; e->maxhp = 2; e->flip = true; e->an = {12, 12, 12, 0, 1};
-    }
-  static const float E1[2] = {1150, 1707};
-  for (int i = 0; i < 2; i++)
-    if (Ent* e = spawn(T_ENTO1, E1[i] + 77, 900 + 153, 64, 107, S_ENTO1)) { e->hp = e->maxhp = 30; e->an = {7, 8, 7, 0, .1f}; }
-  static const float E2[3] = {2662, 1789, 4899};
-  for (int i = 0; i < 3; i++)
-    if (Ent* e = spawn(T_ENTO2, E2[i] + 51, 1371, 50, 34, S_ENTO2)) { e->hp = 1; e->maxhp = 100; e->dist = 400; }
-  for (int i = 0; i < NE; i++)
-    if (E[i].type == T_ENTO1 || E[i].type == T_DEAD) { unstick(E[i].b); E[i].px = E[i].b.cx; E[i].py = E[i].b.by; }
+  populate();
   camX = camY = 0;
   set_view(vw);
   for (int i = 0; i < 4; i++) { float x, y; camTarget(x, y); camX = x; camY = y; }
@@ -641,7 +686,7 @@ EXPORT(init) void init(float vw) {
 }
 
 EXPORT(step) int step(u32 held, u32 pressed) {
-  if (status != PLAYING) return status;
+  if (status != ST_PLAYING) return status;
   timeS += DT;
   stepPlayer(held, pressed);
   stepEnts();
@@ -661,11 +706,11 @@ EXPORT(step) int step(u32 held, u32 pressed) {
 
 // ------------------------------------------------------------------ desenho
 struct Inst { float x, y, w, h; u16 u0, v0, u1, v1; i16 c, s; u32 rgba; };
-static_assert(sizeof(Inst) == 32, "layout lido pelo host");
-static constexpr int NI = 96;
+static_assert(sizeof(Inst) == ABI_INST_BYTES, "layout lido pelo host");
+static constexpr int NI = ABI_INST_MAX;
 static Inst I[NI];
 static int nI, nPre;
-static float info[32];
+static float info[ABI_INFO_N];
 
 // x,y = canto do quadro cheio; c,s = rotação em torno do centro do quadro
 static void draw(int sheet, int f, float x, float y, bool flip, u32 rgba, float c = 1, float s = 0) {
@@ -694,6 +739,44 @@ static void draw(int sheet, int f, float x, float y, bool flip, u32 rgba, float 
   q.s = (i16)(s * 32767.f);
   q.rgba = rgba;
 }
+// Retângulo liso (o quadradinho branco do atlas esticado e tingido): formas simples desenhadas
+// sem arte nova. c,s = rotação em torno do centro.
+static void rect(float cx, float cy, float w, float h, float c, float s, u32 rgba) {
+  float ext = (w + h) * .5f;
+  if (nI >= NI || cx + ext < 0 || cx - ext > viewW || cy + ext < 0 || cy - ext > VIEW_H) return;
+  const AtlasFrame& fr = FRAMES[SHEETS[S_WHITE].first];
+  Inst& q = I[nI++];
+  q.x = cx;
+  q.y = cy;
+  q.w = w;
+  q.h = h;
+  // um quarto para dentro: o filtro linear não puxa o vizinho transparente do atlas
+  u16 du = (u16)((fr.u1 - fr.u0) / 4), dv = (u16)((fr.v1 - fr.v0) / 4);
+  q.u0 = fr.u0 + du;
+  q.u1 = fr.u1 - du;
+  q.v0 = fr.v0 + dv;
+  q.v1 = fr.v1 - dv;
+  q.c = (i16)(c * 32767.f);
+  q.s = (i16)(s * 32767.f);
+  q.rgba = rgba;
+}
+static constexpr u32 LIME = 0xff2fd1b8u, SHADE = 0xe0190a14u;  // --lime e --panel do DESIGN.md
+// Seta "V" com contorno escuro, ponta em (x, y). Forma, e não só cor: aparece em escala de cinza.
+static void chevron(float x, float y) {
+  const float r = .7071f, L = 16, T = 5, a = L * .5f * r;
+  for (int k = 0; k < 2; k++) {
+    float g = k ? 0 : 3;  // primeiro o contorno, maior
+    u32 col = k ? LIME : SHADE;
+    rect(x - a, y - a, L + g, T + g, r, r, col);
+    rect(x + a, y - a, L + g, T + g, r, -r, col);
+  }
+}
+// Corpo absorvível ao alcance de um bote agora (o host acende o botão Absorver no toque)
+static bool inReach(const Ent& e) {
+  if (!absorbable(e) || P.dead > 0 || P.won > 0 || P.hatch > 0 || P.infl <= 0 || status != ST_PLAYING) return false;
+  float dx = e.b.cx - P.b.cx, dy = (e.b.by - e.b.h * .5f) - (P.b.by - P.b.h * .5f);
+  return absf(dx) < 240 && dy > -220 && dy < 140;
+}
 static u32 pulse(u32 lo) {  // tom esverdeado pulsante: "dá para absorver"
   float t = timeS * 1.6f;
   t -= floori(t);
@@ -714,7 +797,7 @@ EXPORT(render) int render(float a) {
       float x = e.px + (e.b.cx - e.px) * a - cx, y = e.py + (e.b.by - e.py) * a - cy;
       u32 col = e.flash > 0 ? 0xff7070ffu : (absorbable(e) && P.hatch <= 0 ? pulse(110) : W);
       switch (e.type) {
-        case T_BOSS: draw(S_BOSS, 0, 3525 - cx, 2280 - cy, false, col); break;
+        case T_BOSS: draw(S_BOSS, 0, arena::X - cx, arena::Y - cy, false, col); break;
         case T_CORE: {
           bool up = e.dirx != 0;
           draw(S_CORE, 0, x - sh.w * .5f, y - 70, false, col, up ? -1.f : .5299f, up ? 0.f : .848f);
@@ -730,13 +813,26 @@ EXPORT(render) int render(float a) {
       }
     }
     if (pass == 0 && (P.hatch <= HATCH_ALL - HATCH_SHOW) && P.won <= 0) {
-      int sheet = P.form == BABY ? S_BABY : P.form == ADULT ? S_ADULT : S_FISH;
+      int sheet = P.form == FORM_BABY ? S_BABY : P.form == FORM_ADULT ? S_ADULT : S_FISH;
       const AtlasSheet& sh = SHEETS[sheet];
       float x = P.px + (P.b.cx - P.px) * a - cx, y = P.py + (P.b.by - P.py) * a - cy;
-      float foot = P.form == FISH ? (sh.h - P.b.h) * .5f : 0;
+      float foot = P.form == FORM_FISH ? (sh.h - P.b.h) * .5f : 0;
       bool blink = P.iframe > 0 && P.hatch <= 0 && ((int)(P.iframe * 20) & 1);
       draw(sheet, P.an.f < SHEETS[sheet].count ? P.an.f : 0, x - sh.w * .5f, y - sh.h + foot, P.flip, blink ? 0xb0ffffffu : W);
     }
+  }
+  // seta sobre o que dá para absorver daqui, balançando devagar
+  int reach = 0;
+  float bt = timeS * 1.8f;
+  bt -= floori(bt);
+  float bob = 6.f * (bt < .5f ? bt * 2 : 2 - bt * 2);
+  for (int i = 0; i < NE; i++) {
+    const Ent& e = E[i];
+    if (!inReach(e)) continue;
+    reach++;
+    float x = e.px + (e.b.cx - e.px) * a - cx, y = e.py + (e.b.by - e.py) * a - cy;
+    float top = e.type == T_BOSS ? y - e.b.h : e.type == T_ENTO2 ? y - 17 - SHEETS[S_ENTO2].h * .35f : y - e.b.h;
+    chevron(x, top - 14 - bob);
   }
   // HUD
   float r = (float)P.hp / 100.f;
@@ -744,27 +840,35 @@ EXPORT(render) int render(float a) {
   if (hudTilt > 0) { tc = .9903f; ts = .1392f; }
   if (P.hp > 0) draw(S_LIFE, r > .66f ? 0 : r > .33f ? 1 : 2, 15, -30, false, W, tc, ts);
   int q = P.infl <= 0 ? 4 : 3 - (int)((P.infl - 1) / (INFL_MAX / 4));
-  if (P.form != BABY && hudBlink >= .5f) q++;
+  if (P.form != FORM_BABY && hudBlink >= .5f) q++;
   if (q < 4) draw(S_INFL, q, 15, -30, false, W, tc, ts);
   if (boneT > 0) draw(S_BONE, 15 - (int)(boneT * 10) < 0 ? 0 : 15 - (int)(boneT * 10), 41, -48, false, W);
   // minimapa: o host desenha a silhueta entre nPre e o resto
   nPre = nI;
-  float mw = 307.2f, mh = 180.f, mx0 = viewW - 324.f, my0 = 8.f, z = 2.f;
+  float mw = 307.2f, mh = 180.f, mx0 = viewW - (float)ABI_MM_RIGHT, my0 = (float)ABI_MM_TOP, z = 2.f;
   float wx = clampf(cx + viewW * .5f - 512.f * z, 0, 5750.f - 1024.f * z);
   float wy = clampf(cy + 300.f - 300.f * z, 396.f, 396.f + 3421.f - 600.f * z);
   // o recorte do minimapa não sobe acima de y=396; preso à moldura, o ponto não escapa dela
-  float dotX = clampf(mx0 + (P.b.cx - wx) * mw / (1024.f * z), mx0 + 4, mx0 + mw - 4);
-  float dotY = clampf(my0 + (P.b.by - 25 - wy) * mh / (600.f * z), my0 + 4, my0 + mh - 4);
-  draw(S_DOT, 0, dotX - SHEETS[S_DOT].w * .5f, dotY - SHEETS[S_DOT].h * .5f, false, W);
+  float dotX = clampf(mx0 + (P.b.cx - wx) * mw / (1024.f * z), mx0 + 6, mx0 + mw - 6);
+  float dotY = clampf(my0 + (P.b.by - 25 - wy) * mh / (600.f * z), my0 + 6, my0 + mh - 6);
+  // ponto do original, maior e com contorno escuro: vermelho pequeno sobre verde sumia para daltônicos
+  for (int k = 0; k < 2; k++) {
+    int n0 = nI;
+    draw(S_DOT, 0, dotX - SHEETS[S_DOT].w * .5f, dotY - SHEETS[S_DOT].h * .5f, false, k ? W : 0xff000000u);
+    if (nI > n0) { float m = k ? 1.5f : 2.3f; I[n0].w *= m; I[n0].h *= m; }
+  }
   draw(S_BORDER, 0, mx0, my0, false, W);
 
   float* o = info;
-  o[0] = cx; o[1] = cy; o[2] = P.b.cx; o[3] = P.b.by; o[4] = (float)P.hp; o[5] = P.infl;
-  o[6] = (float)P.form; o[7] = (float)status; o[8] = (float)nI; o[9] = (float)nPre;
-  o[10] = mx0; o[11] = my0; o[12] = mw; o[13] = mh;
-  o[14] = wx / 5750.f; o[15] = (wy - 396.f) / 3421.f; o[16] = 1024.f * z / 5750.f; o[17] = 600.f * z / 3421.f;
-  o[18] = (float)music; o[19] = (float)cores; o[20] = timeS; o[21] = (float)P.st; o[22] = (float)hits_taken;
-  o[23] = (float)absorbs; o[24] = P.ground; o[25] = P.inWater; o[26] = P.vy; o[27] = P.hatch;
+  o[I_CAM_X] = cx; o[I_CAM_Y] = cy; o[I_X] = P.b.cx; o[I_Y] = P.b.by; o[I_HP] = (float)P.hp; o[I_INFL] = P.infl;
+  o[I_FORM] = (float)P.form; o[I_STATUS] = (float)status; o[I_NINST] = (float)nI; o[I_NPRE] = (float)nPre;
+  o[I_MM_X] = mx0; o[I_MM_Y] = my0; o[I_MM_W] = mw; o[I_MM_H] = mh;
+  o[I_MM_U] = wx / 5750.f; o[I_MM_V] = (wy - 396.f) / 3421.f;
+  o[I_MM_UW] = 1024.f * z / 5750.f; o[I_MM_VH] = 600.f * z / 3421.f;
+  o[I_MUSIC] = (float)music; o[I_CORES] = (float)cores; o[I_TIME] = timeS; o[I_PSTATE] = (float)P.st;
+  o[I_HITS] = (float)hits_taken; o[I_ABSORBS] = (float)absorbs; o[I_GROUND] = P.ground; o[I_WET] = P.inWater;
+  o[I_VY] = P.vy; o[I_HATCH] = P.hatch; o[I_REACH] = (float)reach;
+  o[I_CORES_MAX] = (float)coresMax;
   return nI;
 }
 
@@ -785,11 +889,11 @@ EXPORT(t_ent) float t_ent(int type, int k, int field) {
   return -1;
 }
 EXPORT(t_inrock) int t_inrock() { return hits(P.b); }
-// move um corpo solto e diz se ele terminou dentro da rocha (1) ou não (0); x vai em info[31]
+// move um corpo solto e diz se ele terminou dentro da rocha (1) ou não (0); x vai em info[I_TEST]
 EXPORT(t_movex) int t_movex(float cx, float by, float w, float h, float dx) {
   Body b = {cx, by, w, h};
   moveX(b, dx);
-  info[31] = b.cx;
+  info[I_TEST] = b.cx;
   return hits(b);
 }
 #endif

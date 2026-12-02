@@ -1,6 +1,15 @@
 {
   "files": {
-    "includes": ["web/**", "!web/index.html", "tools/*.mjs", "test/**", "*.json", "!**/build", "!**/dist"]
+    "includes": [
+      "web/**",
+      "!web/index.html",
+      "tools/*.mjs",
+      "test/**",
+      "!test/golden.json",
+      "*.json",
+      "!**/build",
+      "!**/dist"
+    ]
   },
   "formatter": { "indentStyle": "space", "lineWidth": 110 },
   "linter": {

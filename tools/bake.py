@@ -3,7 +3,8 @@
 Saídas:
   build/gen/            -> arquivos servidos (blocos do mundo, atlas, áudio, telas)
   core/gen/atlas.gen.h  -> tabela de quadros do atlas (display px)
-  core/gen/map.gen.h    -> bitmap de colisão 96x64 e máscara de água
+  core/gen/map.gen.h    -> bitmap de colisão 96x64, máscara de água e tamanhos do mapa
+  core/gen/sfx.gen.h    -> enum dos efeitos na ordem do sprite de áudio
   build/gen/manifest.json
 
 Decisões em docs/architecture/001-motor-web.md.
@@ -35,6 +36,8 @@ SPRITE_OS = 1.5    # superamostragem dos sprites em relação ao tamanho na tela
 ATLAS_W = 2048
 
 stage = set(sys.argv[1:]) or {"map", "world", "atlas", "screens", "audio"}
+if "audio" in stage:
+    stage.add("sfx")
 
 
 def load(p):
@@ -74,6 +77,9 @@ def bake_map():
     GEN.mkdir(parents=True, exist_ok=True)
     (GEN / "map.gen.h").write_text(
         "// Gerado por tools/bake.py. Não editar.\n#pragma once\n"
+        f"static constexpr int MAP_W = {MW}, MAP_H = {MH}, TILE = {TILE};\n"
+        f"static constexpr int WATER_CELL = {TILE // 2}, WATER_W = {MW * 2}, WATER_H = {MH * 2};\n"
+        f"static constexpr float WORLD_W = {WORLD_W}.f, WORLD_H = {WORLD_H}.f;\n"
         + c_array("MAP_BITS", bits(t)) + c_array("WATER_BITS", bits(w)))
 
 
@@ -144,8 +150,7 @@ def bake_world():
             f = d / f"{x}_{y}.webp"
             (c.convert("RGB") if amin == 255 else c).save(f, quality=78, method=6, alpha_quality=80)
             total += f.stat().st_size
-    thumb = world.resize((cols * 32, rows * 32), Image.LANCZOS) if False else world.resize(
-        (WORLD_W // 16, WORLD_H // 16), Image.LANCZOS)
+    thumb = world.resize((WORLD_W // 16, WORLD_H // 16), Image.LANCZOS)
     thumb.save(OUT / "thumb.webp", quality=70, method=6)
     stars = Image.open(IMG / "StarsBackground.jpg").convert("RGB")
     stars.save(OUT / "stars.webp", quality=70, method=6)
@@ -216,7 +221,10 @@ def bake_atlas():
     OUT.mkdir(parents=True, exist_ok=True)
     atlas.save(OUT / "atlas.webp", quality=88, method=6, alpha_quality=95)
     u = lambda v, t: round(v / t * 65535)
-    L = ["// Gerado por tools/bake.py. Não editar.", "#pragma once",
+    import hashlib
+    digest = hashlib.sha256((OUT / "atlas.webp").read_bytes()).hexdigest()
+    # o build confere este hash: header e imagem têm que sair do mesmo bake
+    L = ["// Gerado por tools/bake.py. Não editar.", f"// atlas.webp sha256 {digest}", "#pragma once",
          "struct AtlasFrame{unsigned short u0,v0,u1,v1;float ox,oy,w,h;};",
          "struct AtlasSheet{unsigned short first,count;float w,h;};",
          "enum SheetId{" + ",".join(f"S_{s[0]}" for s in sheets) + ",S_COUNT};",
@@ -269,14 +277,25 @@ MUSIC = {
     "water": "tema caverna água A ( forma bebê) 30s.ogg",
     "boss": "tema chefão.ogg",
 }
+# Efeitos na ordem do sprite de áudio; o nome vira o enum Sfx de core/gen/sfx.gen.h
 SFX = [
-    "alien1/alien 1 - idle 1.ogg", "alien1/alien 1 - idle 2.ogg", "alien1/alien 1 - andar.ogg",
-    "alien1/alien 1 - ataque 1.ogg", "alien1/alien 1 - dano.ogg", "alien2/alien 2 - nadar.ogg",
-    "baby/baby - dano.ogg", "baby/baby - walk subindo.ogg", "baby/baby - walk descendo.ogg",
-    "adulto/adulto - gafanhoto - walk.ogg", "adulto/adulto - gafanhoto - attack 1.ogg",
-    "adulto/adulto - gafanhoto - attack 2.ogg", "adulto/adulto - gafanhoto - dano.ogg",
-    "adulto/adulto - gafanhoto - jump.ogg", "baby/baby - death.ogg",
+    ("E_IDLE1", "alien1/alien 1 - idle 1.ogg"), ("E_IDLE2", "alien1/alien 1 - idle 2.ogg"),
+    ("E_WALK", "alien1/alien 1 - andar.ogg"), ("E_ATK", "alien1/alien 1 - ataque 1.ogg"),
+    ("E_HURT", "alien1/alien 1 - dano.ogg"), ("SWIM", "alien2/alien 2 - nadar.ogg"),
+    ("B_HURT", "baby/baby - dano.ogg"), ("B_WALK1", "baby/baby - walk subindo.ogg"),
+    ("B_WALK2", "baby/baby - walk descendo.ogg"), ("A_WALK", "adulto/adulto - gafanhoto - walk.ogg"),
+    ("A_ATK1", "adulto/adulto - gafanhoto - attack 1.ogg"), ("A_ATK2", "adulto/adulto - gafanhoto - attack 2.ogg"),
+    ("A_HURT", "adulto/adulto - gafanhoto - dano.ogg"), ("A_JUMP", "adulto/adulto - gafanhoto - jump.ogg"),
+    ("B_DEATH", "baby/baby - death.ogg"),
 ]
+
+
+def bake_sfx_enum():
+    names = ", ".join(f"SX_{n} = {i}" for i, (n, _) in enumerate(SFX))
+    GEN.mkdir(parents=True, exist_ok=True)
+    (GEN / "sfx.gen.h").write_text(
+        "// Gerado por tools/bake.py. Não editar.\n#pragma once\n"
+        f"enum Sfx {{ {names}, SX_COUNT = {len(SFX)} }};\n")
 
 
 def nfc(p):
@@ -301,7 +320,7 @@ def bake_audio():
         ff("-i", nfc(f), "-vn", "-map_metadata", "-1", "-c:a", "libopus", "-b:a", "56k", "-ar", "48000", d / f"{k}.webm")
         ff("-i", nfc(f), "-vn", "-map_metadata", "-1", "-c:a", "aac", "-b:a", "80k", "-movflags", "+faststart", d / f"{k}.m4a")
     sr, pcm, table = 24000, [], []
-    for f in SFX:
+    for _, f in SFX:
         raw = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-i", str(nfc(f)),
                               "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"], check=True, capture_output=True).stdout
         a = np.frombuffer(raw, np.int16)
@@ -333,6 +352,8 @@ if __name__ == "__main__":
         bake_atlas()
     if "screens" in stage:
         bake_screens()
+    if "sfx" in stage:
+        bake_sfx_enum()
     if "audio" in stage:
         man["sfx"] = bake_audio()
     mf.write_text(json.dumps(man, separators=(",", ":")))

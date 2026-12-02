@@ -1,5 +1,8 @@
+import { ABI, FORM, I, ST } from "./abi";
 import { Sound } from "./audio";
+import { fit } from "./fit";
 import { Renderer } from "./gl";
+import { Governor } from "./governor";
 import { Input } from "./input";
 
 interface Core {
@@ -31,8 +34,8 @@ let info: Float32Array;
 let inst: Uint8Array;
 let sfx: Uint8Array;
 let viewW = 1024;
-let scale = 1;
 let running = false;
+const gov = new Governor(); // escala da resolução interna (ver governor.ts)
 let raf = 0;
 let last = 0;
 let acc = 0;
@@ -50,12 +53,12 @@ function prepare() {
     ]);
     core = w.instance.exports as unknown as Core;
     core._initialize?.();
-    info = new Float32Array(core.memory.buffer, core.info_ptr(), 32);
-    inst = new Uint8Array(core.memory.buffer, core.inst_ptr(), 96 * 32);
-    sfx = new Uint8Array(core.memory.buffer, core.sfx_ptr(), 32);
+    info = new Float32Array(core.memory.buffer, core.info_ptr(), ABI.INFO_N);
+    inst = new Uint8Array(core.memory.buffer, core.inst_ptr(), ABI.INST_MAX * ABI.INST_BYTES);
+    sfx = new Uint8Array(core.memory.buffer, core.sfx_ptr(), ABI.SFX_MAX);
     core.init(viewW);
     core.render(1);
-    await gfx.warm(info[0]!, info[1]!, viewW);
+    await gfx.warm(info[I.CAM_X]!, info[I.CAM_Y]!, viewW);
     void gfx.load(["stars.webp", "minimap.webp"]);
   })();
   return ready;
@@ -63,24 +66,20 @@ function prepare() {
 
 // ------------------------------------------------------------------ layout
 function layout() {
-  const W = stage.clientWidth;
-  const H = stage.clientHeight;
-  if (!W || !H) return; // janela minimizada ou iframe sem tamanho: 600 * W / H daria NaN
-  viewW = Math.round(Math.min(1400, Math.max(640, (600 * W) / H)));
-  const cssH = Math.min(H, (W * 600) / viewW);
-  const cssW = (cssH * viewW) / 600;
+  const f = fit(stage.clientWidth, stage.clientHeight, devicePixelRatio, gov.scale);
+  if (!f) return;
+  const { cssW, cssH } = f;
+  viewW = f.viewW;
   canvas.style.width = `${cssW}px`;
   canvas.style.height = `${cssH}px`;
   // O botão de pausa fica no topo, logo à esquerda do minimapa (que o núcleo desenha em
-  // x = viewW - 324, ver core.cpp): longe do Pular e sem cobrir o mapa em tela estreita.
+  // x = viewW - ABI.MM_RIGHT): longe do Pular e sem cobrir o mapa em tela estreita.
   const r = canvas.getBoundingClientRect();
   const k = cssW / viewW;
-  document.documentElement.style.setProperty("--pause-x", `${r.left + (viewW - 324) * k - 52}px`);
-  document.documentElement.style.setProperty("--pause-y", `${r.top + 8 * k}px`);
+  document.documentElement.style.setProperty("--pause-x", `${r.left + (viewW - ABI.MM_RIGHT) * k - 52}px`);
+  document.documentElement.style.setProperty("--pause-y", `${r.top + ABI.MM_TOP * k}px`);
   document.documentElement.style.setProperty("--canvas-bottom", `${r.bottom}px`);
-  const px = Math.min(devicePixelRatio || 1, 2) * scale;
-  const h = Math.round(Math.min(cssH * px, 1200)); // a arte é 600 px de altura; acima de 2x não há detalhe a ganhar
-  gfx?.resize(Math.round((h * viewW) / 600), h);
+  gfx?.resize(f.w, f.h);
   core?.set_view(viewW);
 }
 // Mudar a janela para um monitor com outra densidade não muda o tamanho CSS, então o
@@ -102,53 +101,9 @@ new ResizeObserver(() => {
 }).observe(stage);
 
 // ------------------------------------------------------------------ laço
-let avg = 1 / 60;
-let since = 0;
-let before = 0;
-let wait = 0;
-let from = 1; // escala de antes da última descida
-let slow = 0; // escala que se mostrou lenta; não volta a ela enquanto `slowWait` > 0
-let slowWait = 0;
-let streak = 0; // quantas vezes seguidas a mesma escala se mostrou lenta
 let fps = 0;
 let stepMs = 0;
 let drawMs = 0;
-function rescale(v: number) {
-  scale = v;
-  since = 0;
-  layout();
-}
-// Se os quadros atrasam, baixa a resolução interna. Se baixar não ajudou (o gargalo é outro: CPU
-// ocupada, aba limitada, tela de 30 Hz), devolve e só tenta de novo um minuto depois.
-function governor(dt: number) {
-  avg += (dt - avg) * 0.03;
-  since += dt;
-  wait -= dt;
-  slowWait -= dt;
-  if (since < 2.5) return;
-  if (before) {
-    if (avg > before * 0.85) {
-      wait = 60;
-      before = 0;
-      rescale(1);
-    } else {
-      // descer ajudou: a escala de antes era lenta demais
-      before = 0;
-      streak = slow === from ? streak + 1 : 1;
-      slow = from;
-      slowWait = Math.min(480, 60 * 2 ** (streak - 1)); // cada falha repetida dobra a espera
-    }
-  } else if (avg > 0.02 && scale > 0.6 && wait <= 0) {
-    before = avg;
-    from = scale;
-    rescale(Math.max(0.6, scale * 0.8));
-  } else if (avg < 0.0172 && scale < 1 && since > 10) {
-    // Sobe quando sobra tempo, mas não volta para a escala que acabou de ser lenta antes de um
-    // minuto: antes ele subia, ficava lento, descia de novo, e a imagem piscava a cada 12 s.
-    const up = Math.min(1, scale * 1.25);
-    if (up < slow - 1e-3 || slowWait <= 0) rescale(up);
-  }
-}
 function frameOnce() {
   core.render(1);
   gfx.draw(info, inst, viewW);
@@ -158,7 +113,7 @@ function loop(now: number) {
   const dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); // o 1º rAF pode vir antes de `last`
   last = now;
   acc += dt;
-  governor(dt);
+  if (gov.tick(dt)) layout();
   const t0 = DEBUG ? performance.now() : 0;
   const held = input.held();
   let pressed = input.take();
@@ -174,18 +129,19 @@ function loop(now: number) {
   gfx.draw(info, inst, viewW);
   const n = core.sfx_take();
   for (let i = 0; i < n; i++) sound.sfx(sfx[i]!);
-  sound.music(info[18]!, dt);
-  touchForm(info[6]!);
-  lifeFx(info[4]!);
+  sound.music(info[I.MUSIC]!, dt);
+  touchForm(info[I.FORM]!);
+  lifeFx(info[I.HP]!);
+  reachFx(info[I.REACH]! > 0);
   tips();
   if (DEBUG) {
     stepMs = stepMs * 0.95 + (t1 - t0) * 0.05;
     drawMs = drawMs * 0.95 + (performance.now() - t1) * 0.05;
     fps = fps * 0.95 + (dt > 0 ? 0.05 / dt : 0);
     $("dbg").textContent =
-      `${fps.toFixed(0)} fps · sim ${stepMs.toFixed(3)} ms · desenho ${drawMs.toFixed(3)} ms · ${gfx.drawCalls} draws · ${canvas.width}×${canvas.height} · x ${info[2]!.toFixed(0)} y ${info[3]!.toFixed(0)}`;
+      `${fps.toFixed(0)} fps · sim ${stepMs.toFixed(3)} ms · desenho ${drawMs.toFixed(3)} ms · ${gfx.drawCalls} draws · ${canvas.width}×${canvas.height} · x ${info[I.X]!.toFixed(0)} y ${info[I.Y]!.toFixed(0)}`;
   }
-  if (st) end(st === 2);
+  if (st) end(st === ST.WON);
 }
 function start() {
   if (running) return;
@@ -210,6 +166,12 @@ function show(s: typeof screen) {
   document.body.dataset.screen = s;
   // a tela de jogo muda o alinhamento do canvas (em pé ele sobe): recalcula o que depende dele
   if (s === "play") layout();
+  // dica de partida não passa para outra tela (a de "hivemind aberta" ficava por cima do fim)
+  else {
+    clearTimeout(hintT);
+    queue.length = 0;
+    hintEl.classList.remove("on");
+  }
   if (s === "title" || s === "end") menuPoll();
 }
 async function play() {
@@ -241,18 +203,52 @@ function fail(e: unknown) {
   console.error(e);
 }
 let endAt = 0;
+const BEST = "mm.best"; // melhor tempo de vitória, em segundos
+// Com cookies bloqueados o armazenamento lança erro: o recorde só não fica lembrado
+function best() {
+  try {
+    return Number(localStorage.getItem(BEST)) || 0;
+  } catch {
+    return 0;
+  }
+}
+function saveBest(t: number) {
+  try {
+    localStorage.setItem(BEST, String(t));
+  } catch {
+    // sem armazenamento
+  }
+}
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 function end(win: boolean) {
   stop();
   endAt = performance.now();
   endArmed = false;
-  const t = Math.floor(info[20]!);
+  const t = Math.floor(info[I.TIME]!);
+  const sub = $("end-sub");
+  sub.textContent = `Tempo ${clock(t)} · `;
+  if (win) {
+    const b = best();
+    if (!b || t < b) {
+      saveBest(t);
+      const rec = document.createElement("span");
+      rec.className = "rec";
+      rec.textContent = "Novo recorde!";
+      sub.append(rec);
+    } else sub.append(`Recorde ${clock(b)}`);
+  } else {
+    const max = info[I.CORES_MAX]!;
+    sub.textContent = `Núcleos destruídos ${max - info[I.CORES]!} de ${max} · Tempo ${clock(t)}`;
+  }
+  $("end-stats").textContent =
+    `${count(info[I.ABSORBS]!, "absorção", "absorções")} · ${count(info[I.HITS]!, "golpe levado", "golpes levados")}`;
   const img = $<HTMLImageElement>("end-img");
   img.src = M.files[win ? "win.webp" : "lose.webp"]!;
   // a arte da derrota já traz o título escrito: nela o h2 fica só para leitor de tela e o alt, vazio
   img.alt = win ? "A criatura domina a hivemind" : "";
   $("end").classList.toggle("baked", !win);
   $("end-title").textContent = win ? "A hivemind é sua" : "O experimento falhou";
-  $("end-sub").textContent = `Tempo ${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
   show("end");
   $("again").focus();
 }
@@ -263,14 +259,6 @@ function pause() {
   pauseDlg.showModal();
   menuPoll();
 }
-// Esc segurado: a repetição da tecla fechava o diálogo que a primeira acabou de abrir
-addEventListener(
-  "keydown",
-  (e) => {
-    if (e.code === "Escape" && e.repeat && pauseDlg.open) e.preventDefault();
-  },
-  true,
-);
 pauseDlg.addEventListener("close", () => {
   const v = pauseDlg.returnValue;
   pauseDlg.returnValue = "";
@@ -289,9 +277,14 @@ $("play").addEventListener("click", () => void play());
 // Só vale uma tecla ou um toque que começou depois da tela de fim (e passados 700 ms).
 let endArmed = false;
 const endSettled = () => endArmed && performance.now() - endAt > 700;
+// Teclado em três ouvintes, nesta ordem: este (captura, antes de tudo), o do Input (partida) e o
+// de atalhos no fim do arquivo. Os testes do e2e cobrem Esc segurado e Espaço segurado na morte.
 addEventListener(
   "keydown",
   (e) => {
+    // Esc segurado: a repetição fechava o diálogo de pausa que a primeira acabou de abrir
+    if (e.code === "Escape" && e.repeat && pauseDlg.open) e.preventDefault();
+    // tecla apertada depois da tela de fim aparecer: só ela pode recomeçar
     if (screen === "end" && !e.repeat) endArmed = true;
   },
   true,
@@ -451,13 +444,13 @@ function want(t: Tip) {
   tip(t);
 }
 function tips() {
-  const form = info[6]!;
-  if (form === 1) want("adult");
-  else if (form === 2) want("fish");
-  if (form === 0 && info[25]) want("water");
-  if (form !== 0 && info[5]! > 0 && info[5]! < 25000) want("infl");
-  if (info[19] === 1) want("core");
-  if (info[19] === 0) want("open");
+  const form = info[I.FORM]!;
+  if (form === FORM.ADULT) want("adult");
+  else if (form === FORM.FISH) want("fish");
+  if (form === FORM.BABY && info[I.WET]) want("water");
+  if (form !== FORM.BABY && info[I.INFL]! > 0 && info[I.INFL]! < ABI.INFL_MAX / 4) want("infl");
+  if (info[I.CORES] === 1) want("core");
+  if (info[I.CORES] === 0) want("open");
 }
 
 // Dano e vida baixa: vinheta vermelha por cima do jogo e vibração curta no toque
@@ -479,6 +472,14 @@ function lifeFx(hp: number) {
     vig.classList.toggle("low", l);
   }
 }
+// No toque, o botão Absorver acende quando há corpo ao alcance (a seta no jogo diz qual)
+const absBtn = document.querySelector<HTMLElement>('#touch [data-in="absorb"]')!;
+let reachOn = false;
+function reachFx(on: boolean) {
+  if (on === reachOn) return;
+  reachOn = on;
+  absBtn.classList.toggle("ready", on);
+}
 let lastForm = -1;
 function touchForm(f: number) {
   if (f === lastForm) return;
@@ -497,7 +498,7 @@ if (DEBUG) {
       info: () => info,
       core: () => core,
       gfx: () => gfx,
-      perf: () => ({ fps, stepMs, drawMs, scale }),
+      perf: () => ({ fps, stepMs, drawMs, scale: gov.scale }),
     },
   });
 }

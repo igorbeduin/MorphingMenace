@@ -168,6 +168,31 @@ h1 {
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+/* celular deitado: com a linha de números a mais, a arte cede espaço para os botões caberem */
+@media (max-height: 450px) {
+  #end img {
+    max-height: 50vh;
+  }
+}
+/* fora da partida a dica some na hora, sem o fade por cima da tela de fim */
+body:not([data-screen="play"]) #hint {
+  display: none;
+}
+#end-result {
+  display: grid;
+  gap: 0.3rem;
+}
+#end-stats {
+  font-size: 0.9rem;
+  opacity: 0.85;
+}
+/* "Novo recorde!" no vocabulário dos rótulos: lime, caixa alta, peso 600 */
+#end .rec {
+  color: var(--lime);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
 .btns {
   display: flex;
   gap: 0.6rem;
@@ -222,6 +247,21 @@ dt {
 }
 dd {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+/* nomes de pessoa quebram na coluna fixa em vez de invadir a descrição */
+#credits dt {
+  white-space: normal;
+}
+/* tela estreita (320 px): a coluna fixa espremia a descrição em uma palavra por linha */
+@media (max-width: 26rem) {
+  dl {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  dd {
+    margin-bottom: 0.45rem;
+  }
 }
 kbd {
   font:
@@ -325,6 +365,19 @@ a {
   background: #b8d12f99;
   color: #111;
 }
+/* há corpo ao alcance do bote: borda lime mais grossa e pulso lento (parado com menos movimento) */
+#touch .abs.ready {
+  border: 3px solid var(--lime);
+  animation: ready 1.1s ease-in-out infinite alternate;
+}
+@keyframes ready {
+  from {
+    box-shadow: 0 0 0 0 #b8d12f00;
+  }
+  to {
+    box-shadow: 0 0 0 6px #b8d12f55;
+  }
+}
 /* escondidos sem sair da grade: os outros botões não mudam de lugar quando a forma muda */
 #touch .fish,
 #touch .atk {
@@ -415,7 +468,8 @@ a {
 }
 @media (prefers-reduced-motion: reduce) {
   #loading img,
-  [data-screen="play"] #vig.low {
+  [data-screen="play"] #vig.low,
+  #touch .abs.ready {
     animation: none;
   }
 }

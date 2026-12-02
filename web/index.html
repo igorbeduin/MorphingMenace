@@ -34,19 +34,20 @@
 <section id="loading" class="screen" aria-label="Carregando"><img src="%loading.webp%" width="1024" height="600" alt="Carregando" loading="lazy"></section>
 <section id="end" class="screen" aria-label="Fim de jogo">
   <img id="end-img" width="1024" height="600" alt="">
-  <h2 id="end-title"></h2><p id="end-sub"></p>
+  <h2 id="end-title"></h2>
+  <div id="end-result" role="status"><p id="end-sub"></p><p id="end-stats"></p></div>
   <div class="btns"><button id="again" type="button" class="pill">Jogar de novo</button><button id="to-menu" type="button" class="pill">Menu</button></div>
 </section>
-<p id="hint"><span class="kb"><kbd>A</kbd> <kbd>D</kbd> andar · <kbd>Espaço</kbd> pular · </span>Absorva<span class="kb"> (<kbd>P</kbd>)</span> os corpos que brilham em verde</p>
+<p id="hint"><span class="kb"><kbd>A</kbd> <kbd>D</kbd> andar · <kbd>Espaço</kbd> pular · </span>Absorva<span class="kb"> (<kbd>P</kbd>)</span> os corpos marcados com a seta</p>
 <button id="btn-pause" type="button" aria-label="Pausar">❚❚</button>
 <div id="touch" aria-hidden="true">
   <div class="l">
-    <span data-in="4" class="fish">▲</span><span data-in="8" class="fish">▼</span>
-    <span data-in="1">◀</span><span data-in="2">▶</span>
+    <span data-in="up" class="fish">▲</span><span data-in="down" class="fish">▼</span>
+    <span data-in="left">◀</span><span data-in="right">▶</span>
   </div>
   <div class="r">
-    <span data-in="32" class="atk">Atacar</span><span data-in="64" class="abs">Absorver</span>
-    <span></span><span data-in="16">Pular</span>
+    <span data-in="attack" class="atk">Atacar</span><span data-in="absorb" class="abs">Absorver</span>
+    <span></span><span data-in="jump">Pular</span>
   </div>
 </div>
 </main>
@@ -84,8 +85,19 @@
 </dialog>
 <dialog id="credits" aria-labelledby="cred-t">
   <h2 id="cred-t">Créditos</h2>
-  <p>Criado por Igor R. O. Beduin e Raphael R. C. Barbosa na disciplina Introdução ao Desenvolvimento de Jogos da Universidade de Brasília, 2019/1.</p>
-  <p>Versão 2.0 para navegador, 2026. Código da versão original em <a href="https://github.com/igorbeduin/MorphingMenace" rel="noopener">GitHub</a>.</p>
+  <p class="lead">O jogo nasceu como projeto final da disciplina Introdução ao Desenvolvimento de Jogos (IDJ) da Universidade de Brasília, em 2019/1. Foi escrito em C++ com SDL2, a partir do motor que o Raphael construiu nos trabalhos da disciplina.</p>
+  <h3>Equipe</h3>
+  <dl>
+    <dt>Igor R. O. Beduin</dt><dd>física e colisões, transformação e absorção, influência da hivemind, vida, controles</dd>
+    <dt>Raphael R. C. Barbosa</dt><dd>animações, inimigos, hivemind e núcleos, menus, telas de fim, sons e músicas no jogo</dd>
+  </dl>
+  <h3>Repositórios</h3>
+  <dl>
+    <dt>Este jogo</dt><dd><a href="https://github.com/igorbeduin/MorphingMenace" rel="noopener">igorbeduin/MorphingMenace</a>, original de 2019 e versão 2.0</dd>
+    <dt>IDJ do Raphael</dt><dd><a href="https://github.com/raphaelrcb/IDJ_2019" rel="noopener">raphaelrcb/IDJ_2019</a></dd>
+    <dt>IDJ do Igor</dt><dd><a href="https://github.com/igorbeduin/IDJ-2019" rel="noopener">igorbeduin/IDJ-2019</a></dd>
+  </dl>
+  <p>Versão 2.0 para navegador, 2026.</p>
   <form method="dialog"><button class="pill">Fechar</button></form>
 </dialog>
 <div id="dbg" hidden></div>

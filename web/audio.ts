@@ -1,7 +1,16 @@
 // Efeitos: um único arquivo decodificado (sprite). Música: <audio> em streaming, sem decodificar
 // a faixa inteira para a memória.
+import { MUS } from "./abi";
+
 const M = __M__;
-const TRACKS = ["", "baby", "adult", "water", "boss"];
+
+// arquivo de cada faixa, pelo número que o núcleo pede (MUS)
+const TRACKS: Record<number, string> = {
+  [MUS.BABY]: "baby",
+  [MUS.ADULT]: "adult",
+  [MUS.WATER]: "water",
+  [MUS.BOSS]: "boss",
+};
 // Com cookies bloqueados, ler localStorage lança erro; sem o try o jogo nem carregava.
 function load() {
   try {

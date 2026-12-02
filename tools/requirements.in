@@ -1,0 +1,7 @@
+# Ferramentas do bake (tools/bake.py) e do compilador (zig). Versões travadas: o bake só é
+# reprodutível (mesmos bytes nos assets) com as mesmas versões. Para mudar, edite aqui e rode
+#   uv pip compile tools/requirements.in --generate-hashes --python-version 3.13 -o tools/requirements.txt
+ziglang==0.17.1
+imageio-ffmpeg==0.8.2
+numpy==2.5.5
+pillow==13.0.0

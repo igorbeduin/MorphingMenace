@@ -1,5 +1,7 @@
 // Renderizador WebGL2: um buffer de instâncias (vindo direto da memória do WASM) e um
 // texture array com os blocos do mundo. São no máximo 6 draw calls por quadro.
+import { ABI, I } from "./abi";
+
 const M = __M__;
 const LAYERS = 24; // 24 blocos de 512² = 25 MB de VRAM, teto fixo
 const { cols: COLS, rows: ROWS, inner: INNER } = M.world;
@@ -201,7 +203,7 @@ export class Renderer {
     const x0 = Math.floor(cx / INNER);
     const y0 = Math.floor(cy / INNER);
     this.frame++;
-    this.want(x0, y0, Math.floor((cx + vw) / INNER), Math.floor((cy + 600) / INNER), 24);
+    this.want(x0, y0, Math.floor((cx + vw) / INNER), Math.floor((cy + ABI.VIEW_H) / INNER), 24);
     const t0 = performance.now();
     while ((this.inflight.size || this.pending.length) && performance.now() - t0 < 8000) {
       this.upload();
@@ -246,14 +248,14 @@ export class Renderer {
     if (gl.isContextLost()) return;
     this.frame++;
     this.drawCalls = 0;
-    const cx = info[0]!;
-    const cy = info[1]!;
-    const n = info[8]!;
-    const pre = info[9]!;
+    const cx = info[I.CAM_X]!;
+    const cy = info[I.CAM_Y]!;
+    const n = info[I.NINST]!;
+    const pre = info[I.NPRE]!;
     const x0 = Math.floor(cx / INNER);
     const y0 = Math.floor(cy / INNER);
     const x1 = Math.floor((cx + vw) / INNER);
-    const y1 = Math.floor((cy + 600) / INNER);
+    const y1 = Math.floor((cy + ABI.VIEW_H) / INNER);
     this.upload();
     this.want(x0, y0, x1, y1, 12);
     if (this.inflight.size === 0) {
@@ -262,7 +264,7 @@ export class Renderer {
         Math.floor((cx - m) / INNER),
         Math.floor((cy - m / 2) / INNER),
         Math.floor((cx + vw + m) / INNER),
-        Math.floor((cy + 600 + m / 2) / INNER),
+        Math.floor((cy + ABI.VIEW_H + m / 2) / INNER),
         2,
       );
     }
@@ -285,21 +287,21 @@ export class Renderer {
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.disable(gl.BLEND);
     gl.useProgram(this.prog);
-    gl.uniform2f(this.uView, vw, 600);
+    gl.uniform2f(this.uView, vw, ABI.VIEW_H);
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
     if (missing || !opaque) {
       const h = (vw * 720) / 1280;
-      if (this.tex["stars.webp"]) this.one("stars.webp", 0, 0, vw, Math.max(600, h), 0, 0, 1, 1);
+      if (this.tex["stars.webp"]) this.one("stars.webp", 0, 0, vw, Math.max(ABI.VIEW_H, h), 0, 0, 1, 1);
       else gl.clear(gl.COLOR_BUFFER_BIT);
       gl.enable(gl.BLEND);
       if (missing) {
         const { w: W, h: H } = M.world;
-        this.one("thumb.webp", 0, 0, vw, 600, cx / W, cy / H, (cx + vw) / W, (cy + 600) / H);
+        this.one("thumb.webp", 0, 0, vw, ABI.VIEW_H, cx / W, cy / H, (cx + vw) / W, (cy + ABI.VIEW_H) / H);
       }
     }
     gl.useProgram(this.progC);
-    gl.uniform2f(this.uViewC, vw, 600);
+    gl.uniform2f(this.uViewC, vw, ABI.VIEW_H);
     gl.bindVertexArray(this.vaoC);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufC);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.arr);
@@ -324,14 +326,14 @@ export class Renderer {
     gl.disable(gl.BLEND);
     this.one(
       "minimap.webp",
-      info[10]!,
-      info[11]!,
-      info[12]!,
-      info[13]!,
-      info[14]!,
-      info[15]!,
-      info[14]! + info[16]!,
-      info[15]! + info[17]!,
+      info[I.MM_X]!,
+      info[I.MM_Y]!,
+      info[I.MM_W]!,
+      info[I.MM_H]!,
+      info[I.MM_U]!,
+      info[I.MM_V]!,
+      info[I.MM_U]! + info[I.MM_UW]!,
+      info[I.MM_V]! + info[I.MM_VH]!,
     );
     gl.enable(gl.BLEND);
     sprites(pre, n);

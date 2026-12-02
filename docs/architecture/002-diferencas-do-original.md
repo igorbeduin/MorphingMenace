@@ -41,11 +41,15 @@
   abria com cookies bloqueados, uma tecla segurada durante a pausa não valia ao voltar, trocar de aba durante a carga
   começava a partida sem ninguém olhando, mudar de monitor não ajustava a resolução e a tela de derrota repetia o
   título que a arte já traz.
+- Achado em 02/12/2026: a dica "A hivemind está aberta" ficava por cima da tela de fim quando a hivemind era
+  absorvida poucos segundos depois do último núcleo.
 
 ## Novidades
 
 Toque, gamepad, pausa, som ligado ou desligado, tela cheia, tolerância de pulo (80 ms depois da borda e 100 ms antes
 do chão), corpos absorvíveis brilhando, animação de morte, salto na superfície da água e tempo de partida.
+Em 02/12/2026: seta sobre o corpo absorvível ao alcance do bote (e o botão Absorver aceso no toque), ponto do
+minimapa maior com contorno, melhor tempo salvo no navegador e números da partida na tela de fim.
 
 ## Mantido de propósito ⚖️
 

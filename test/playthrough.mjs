@@ -2,6 +2,9 @@
 // usando a física real do WASM (estado copiado e restaurado pela memória).
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { ABI } from "./abi.mjs";
+
+const { I, T, FORM, ST } = ABI;
 
 process.chdir(new URL("..", import.meta.url).pathname);
 // sempre recompila: rodar sozinho depois de mudar core.cpp testava o binário velho (o cache do zig deixa barato)
@@ -11,7 +14,7 @@ const c = instance.exports;
 c._initialize?.();
 c.init(1024);
 const mem = new Uint8Array(c.memory.buffer);
-const info = new Float32Array(c.memory.buffer, c.info_ptr(), 32);
+const info = new Float32Array(c.memory.buffer, c.info_ptr(), ABI.ABI.INFO_N);
 const L = 1,
   R = 2,
   U = 4,
@@ -155,14 +158,14 @@ function search(name, score, done, limit = 250000) {
         for (let p = path; p; p = p.p) out.unshift(p.a);
         keys.push(...out);
         console.log(
-          `${name}: ok em ${((out.length * MACRO) / 120).toFixed(1)} s de jogo, vida ${info[4]}, ${n} estados`,
+          `${name}: ok em ${((out.length * MACRO) / 120).toFixed(1)} s de jogo, vida ${info[I.HP]}, ${n} estados`,
         );
         return;
       }
       if (st) continue;
       const f0 = score();
       if (f0 >= 1e8) continue;
-      const key = `${info[2] >> 4},${info[3] >> 4},${info[6]},${Math.sign(info[26]) * Math.min(3, Math.abs(info[26]) >> 8)},${info[4] >> 4},${Math.max(0, Math.ceil(info[27] * 10))},${info[19]},${extra()}`;
+      const key = `${info[I.X] >> 4},${info[I.Y] >> 4},${info[I.FORM]},${Math.sign(info[I.VY]) * Math.min(3, Math.abs(info[I.VY]) >> 8)},${info[I.HP] >> 4},${Math.max(0, Math.ceil(info[I.HATCH] * 10))},${info[I.CORES]},${extra()}`;
       if (seen.has(key)) continue;
       seen.add(key);
       if (f0 < best) best = f0;
@@ -176,36 +179,39 @@ const dead = [5280, 2990];
 const F1 = field(dead[0], dead[1], 36, 50);
 search(
   "1. da superfície até os corpos perto da hivemind",
-  () => (info[4] < 30 ? 1e9 : F1(info[2], info[3])),
-  () => info[6] === 1 && info[2] > 4900 && info[4] >= 30,
+  () => (info[I.HP] < 30 ? 1e9 : F1(info[I.X], info[I.Y])),
+  () => info[I.FORM] === FORM.ADULT && info[I.X] > 4900 && info[I.HP] >= 30,
 );
-const coreHp = () => c.t_ent(5, 0, 2) + (c.t_ents(5) > 1 ? c.t_ent(5, 1, 2) : 0);
+const coreHp = () => c.t_ent(T.CORE, 0, 2) + (c.t_ents(T.CORE) > 1 ? c.t_ent(T.CORE, 1, 2) : 0);
 extra = () => coreHp() / 10;
 const F2 = field(4000, 3000, 36, 50);
 search(
   "2. destruir os núcleos",
   () => {
-    if (info[6] !== 1 || info[4] < 10) return 1e9;
-    const n = c.t_ents(5);
+    if (info[I.FORM] !== FORM.ADULT || info[I.HP] < 10) return 1e9;
+    const n = c.t_ents(T.CORE);
     let d = 1e9;
     for (let i = 0; i < n; i++)
-      d = Math.min(d, Math.abs(c.t_ent(5, i, 0) - info[2]) + Math.abs(c.t_ent(5, i, 1) - info[3]) * 0.3);
-    return Math.min(F2(info[2], info[3]), 400) + (n ? coreHp() * 6 + d / 8 : 0);
+      d = Math.min(
+        d,
+        Math.abs(c.t_ent(T.CORE, i, 0) - info[I.X]) + Math.abs(c.t_ent(T.CORE, i, 1) - info[I.Y]) * 0.3,
+      );
+    return Math.min(F2(info[I.X], info[I.Y]), 400) + (n ? coreHp() * 6 + d / 8 : 0);
   },
-  () => c.t_ents(5) === 0 && info[4] > 0,
+  () => c.t_ents(T.CORE) === 0 && info[I.HP] > 0,
 );
 extra = () => 0;
-const abs0 = info[23];
-const bx = c.t_ent(4, 0, 0),
-  by = c.t_ent(4, 0, 1);
+const abs0 = info[I.ABSORBS];
+const bx = c.t_ent(T.BOSS, 0, 0),
+  by = c.t_ent(T.BOSS, 0, 1);
 search(
   "3. absorver a hivemind",
-  () => Math.hypot(info[2] - bx, info[3] - by) / 10,
-  () => info[23] > abs0 && Math.hypot(info[2] - bx, info[3] - by) < 160,
+  () => Math.hypot(info[I.X] - bx, info[I.Y] - by) / 10,
+  () => info[I.ABSORBS] > abs0 && Math.hypot(info[I.X] - bx, info[I.Y] - by) < 160,
 );
 let st = 0;
 for (let i = 0; i < 240 && !st; i++) st = c.step(0, 0);
-if (st !== 2) throw new Error("absorveu mas não venceu");
+if (st !== ST.WON) throw new Error("absorveu mas não venceu");
 c.render(1);
-console.log(`vitória em ${(info[20]).toFixed(0)} s de jogo`);
+console.log(`vitória em ${(info[I.TIME]).toFixed(0)} s de jogo`);
 writeFileSync("build/run.json", JSON.stringify({ macro: MACRO, acts: ACTS, keys }));

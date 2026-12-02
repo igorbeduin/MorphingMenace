@@ -19,6 +19,15 @@ const root = new URL("..", import.meta.url).pathname;
 process.chdir(root);
 const gen = "build/gen";
 if (!existsSync(`${gen}/manifest.json`)) throw new Error("Rode antes: npm run bake");
+// header do atlas (no git) e imagem do atlas (gerada) têm que vir do mesmo bake
+const stamp = readFileSync("core/gen/atlas.gen.h", "utf8").match(/atlas\.webp sha256 (\w+)/)?.[1];
+const atlasSha = createHash("sha256")
+  .update(readFileSync(`${gen}/atlas.webp`))
+  .digest("hex");
+if (stamp !== atlasSha)
+  throw new Error(
+    "core/gen/atlas.gen.h e build/gen/atlas.webp vêm de bakes diferentes: rode npm run bake atlas",
+  );
 execFileSync("tools/wasm.sh", ["build/core.wasm"], { stdio: "inherit" });
 const man = JSON.parse(readFileSync(`${gen}/manifest.json`, "utf8"));
 rmSync("dist", { recursive: true, force: true });
@@ -91,11 +100,13 @@ writeFileSync(
   '<!doctype html><meta charset=utf-8><title>404</title><p>Página não encontrada. <a href="/">Jogar</a>',
 );
 writeFileSync("dist/robots.txt", "User-agent: *\nAllow: /\n");
-const cssHash = createHash("sha256").update(css).digest("base64");
+// hash sobre o <style> como ele sai no HTML final (depois da limpeza de espaços acima)
+const style = html.match(/<style>([\s\S]*?)<\/style>/)[1];
+const cssHash = createHash("sha256").update(style).digest("base64");
 writeFileSync(
   "dist/_headers",
   `/*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'sha256-${cssHash}'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'sha256-${cssHash}'; img-src 'self'; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()

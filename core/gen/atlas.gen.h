@@ -1,4 +1,5 @@
 // Gerado por tools/bake.py. Não editar.
+// atlas.webp sha256 6f8d014f9de0a3569e3aad2586b31377ea0a4bb42f63969d6abcc04c1627f48c
 #pragma once
 struct AtlasFrame{unsigned short u0,v0,u1,v1;float ox,oy,w,h;};
 struct AtlasSheet{unsigned short first,count;float w,h;};

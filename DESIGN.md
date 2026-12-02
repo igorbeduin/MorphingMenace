@@ -79,3 +79,10 @@ vida baixa). Com `prefers-reduced-motion`, nada pulsa: o estado continua visíve
 | 02/12/2026 | Controles com objetivo no topo e seções "Teclado" e "Na tela" | hierarquia igual aos outros diálogos e colunas alinhadas |
 | 02/12/2026 | Recados centralizados por margem (`left: 0; right: 0; margin: auto; width: fit-content`) | com `left: 50%` e `translateX` a largura ficava presa a meia tela e o texto quebrava sem precisar |
 | 02/12/2026 | Em pé, dica e aviso de girar no mesmo lugar logo abaixo do jogo, um de cada vez | no iPhone SE só cabe uma linha entre o jogo e os botões |
+| 02/12/2026 | Créditos com contexto da disciplina, seções "Equipe" e "Repositórios" no mesmo padrão dos Controles | o dono pediu créditos com o contexto de IDJ/UnB e os repositórios; nome de pessoa quebra na coluna fixa |
+| 02/12/2026 | Abaixo de 26rem as listas `dl` viram uma coluna | em 320 px a coluna de 8,5rem deixava uma palavra por linha na descrição |
+| 02/12/2026 | Seta "V" lime com contorno `--panel` sobre o corpo absorvível ao alcance do bote, balançando devagar | o brilho verde sozinho sumia em corpo verde e para daltônicos; a forma aparece em escala de cinza |
+| 02/12/2026 | No toque, Absorver ganha borda lime de 3px e pulso lento quando há corpo ao alcance (parado com menos movimento) | mesmo sinal da seta, no botão que o polegar usa |
+| 02/12/2026 | Ponto do minimapa 1,5x com contorno escuro | vermelho pequeno sobre verde-menta sumia para daltônicos |
+| 02/12/2026 | Tela de fim: "Tempo · Novo recorde!" (rótulo lime em caixa alta) ou "Recorde m:ss"; na derrota, núcleos destruídos; linha menor com absorções e golpes | dá motivo para jogar de novo com o vocabulário de rótulos que já existe |
+| 02/12/2026 | Dica de partida some ao sair da partida, sem fade | a de "hivemind aberta" ficava por cima da tela de fim |

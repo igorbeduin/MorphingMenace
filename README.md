@@ -75,4 +75,12 @@ A velocidade com que nosso personagem principal sofre influência é proporciona
 * Renderização incompleta dos cenários e/ou fundos
 
 
+### Contexto e repositórios
+O jogo foi o projeto final da disciplina "Introdução ao Desenvolvimento de Jogos" (IDJ) da UnB em 2019/1 e partiu do motor que o Raphael construiu nos trabalhos da disciplina.
+
+* Este jogo (original de 2019 na `master`, versão 2.0 na `v2`): https://github.com/igorbeduin/MorphingMenace
+* Trabalhos de IDJ do Raphael: https://github.com/raphaelrcb/IDJ_2019
+* Trabalhos de IDJ do Igor: https://github.com/igorbeduin/IDJ-2019
+* GitHub dos autores: https://github.com/igorbeduin e https://github.com/raphaelrcb
+
 ### Link para este repositório: https://github.com/igorbeduin/MorphingMenace

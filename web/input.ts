@@ -1,4 +1,5 @@
-export const IN = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, JUMP: 16, ATTACK: 32, ABSORB: 64 };
+import { IN, IN_BY_NAME } from "./abi";
+
 const KEYS: Record<string, number> = {
   KeyA: IN.LEFT,
   ArrowLeft: IN.LEFT,
@@ -25,8 +26,14 @@ export class Input {
   enabled = false;
   onPause: () => void = () => {};
 
-  constructor(root: HTMLElement) {
-    addEventListener("keydown", (e) => {
+  // `on` e `pads` existem para o teste (test/host.test.mjs) trocar janela e controles por falsos
+  constructor(
+    root: HTMLElement | null,
+    on: EventTarget = window,
+    private pads: () => (Gamepad | null)[] = () => navigator.getGamepads?.() ?? [],
+  ) {
+    on.addEventListener("keydown", (ev) => {
+      const e = ev as KeyboardEvent;
       if (!this.enabled || e.ctrlKey || e.metaKey || e.altKey) return;
       const b = KEYS[e.code];
       if (!b) return;
@@ -36,21 +43,21 @@ export class Input {
       this.keys |= b;
       if (!e.repeat) this.edge |= b;
     });
-    addEventListener("keyup", (e) => {
-      const b = KEYS[e.code];
+    on.addEventListener("keyup", (ev) => {
+      const b = KEYS[(ev as KeyboardEvent).code];
       if (!b) return;
       // A e seta esquerda dividem o bit; soltar uma solta o bit, o que basta aqui
       this.keys &= ~b;
     });
-    addEventListener("blur", () => this.clear());
-    this.bindTouch(root);
+    on.addEventListener("blur", () => this.clear());
+    if (root) this.bindTouch(root);
   }
 
   private bindTouch(root: HTMLElement) {
     const held = new Map<number, number>();
     const at = (x: number, y: number) => {
       const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-in]");
-      return el && root.contains(el) ? Number(el.dataset.in) : 0;
+      return el && root.contains(el) ? (IN_BY_NAME[el.dataset.in!] ?? 0) : 0;
     };
     const sync = () => {
       let v = 0;
@@ -58,7 +65,7 @@ export class Input {
       this.edge |= v & ~this.touch;
       this.touch = v;
       for (const el of root.querySelectorAll<HTMLElement>("[data-in]"))
-        el.classList.toggle("on", (v & Number(el.dataset.in)) !== 0);
+        el.classList.toggle("on", (v & (IN_BY_NAME[el.dataset.in!] ?? 0)) !== 0);
     };
     root.addEventListener("pointerdown", (e) => {
       e.preventDefault();
@@ -82,7 +89,7 @@ export class Input {
   private readPad() {
     let v = 0;
     let start = false;
-    for (const g of navigator.getGamepads?.() ?? []) {
+    for (const g of this.pads()) {
       if (!g) continue;
       const b = (i: number) => g.buttons[i]?.pressed ?? false;
       const x = g.axes[0] ?? 0;
@@ -116,7 +123,7 @@ export class Input {
     if (arm) this.menuPrev = { ok: true, back: true };
     let ok = false;
     let back = false;
-    for (const g of navigator.getGamepads?.() ?? []) {
+    for (const g of this.pads()) {
       if (!g) continue;
       ok ||= (g.buttons[0]?.pressed ?? false) || (g.buttons[9]?.pressed ?? false);
       back ||= g.buttons[1]?.pressed ?? false;
