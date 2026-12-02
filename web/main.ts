@@ -65,6 +65,7 @@ function prepare() {
 function layout() {
   const W = stage.clientWidth;
   const H = stage.clientHeight;
+  if (!W || !H) return; // janela minimizada ou iframe sem tamanho: 600 * W / H daria NaN
   viewW = Math.round(Math.min(1400, Math.max(640, (600 * W) / H)));
   const cssH = Math.min(H, (W * 600) / viewW);
   const cssW = (cssH * viewW) / 600;
@@ -75,6 +76,19 @@ function layout() {
   gfx?.resize(Math.round((h * viewW) / 600), h);
   core?.set_view(viewW);
 }
+// Mudar a janela para um monitor com outra densidade não muda o tamanho CSS, então o
+// ResizeObserver não avisa; a media query de resolução avisa.
+function watchDpr() {
+  matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener(
+    "change",
+    () => {
+      layout();
+      watchDpr();
+    },
+    { once: true },
+  );
+}
+watchDpr();
 new ResizeObserver(() => {
   layout();
   if (!running && screen === "play" && core) frameOnce();
@@ -85,6 +99,10 @@ let avg = 1 / 60;
 let since = 0;
 let before = 0;
 let wait = 0;
+let from = 1; // escala de antes da última descida
+let slow = 0; // escala que se mostrou lenta; não volta a ela enquanto `slowWait` > 0
+let slowWait = 0;
+let streak = 0; // quantas vezes seguidas a mesma escala se mostrou lenta
 let fps = 0;
 let stepMs = 0;
 let drawMs = 0;
@@ -99,17 +117,30 @@ function governor(dt: number) {
   avg += (dt - avg) * 0.03;
   since += dt;
   wait -= dt;
+  slowWait -= dt;
   if (since < 2.5) return;
   if (before) {
     if (avg > before * 0.85) {
       wait = 60;
       before = 0;
       rescale(1);
-    } else before = 0;
+    } else {
+      // descer ajudou: a escala de antes era lenta demais
+      before = 0;
+      streak = slow === from ? streak + 1 : 1;
+      slow = from;
+      slowWait = Math.min(480, 60 * 2 ** (streak - 1)); // cada falha repetida dobra a espera
+    }
   } else if (avg > 0.02 && scale > 0.6 && wait <= 0) {
     before = avg;
+    from = scale;
     rescale(Math.max(0.6, scale * 0.8));
-  } else if (avg < 0.0172 && scale < 1 && since > 10) rescale(Math.min(1, scale * 1.25));
+  } else if (avg < 0.0172 && scale < 1 && since > 10) {
+    // Sobe quando sobra tempo, mas não volta para a escala que acabou de ser lenta antes de um
+    // minuto: antes ele subia, ficava lento, descia de novo, e a imagem piscava a cada 12 s.
+    const up = Math.min(1, scale * 1.25);
+    if (up < slow - 1e-3 || slowWait <= 0) rescale(up);
+  }
 }
 function frameOnce() {
   core.render(1);
@@ -168,6 +199,7 @@ function stop() {
 function show(s: typeof screen) {
   screen = s;
   document.body.dataset.screen = s;
+  if (s === "title" || s === "end") menuPoll();
 }
 async function play() {
   sound.unlock();
@@ -186,6 +218,7 @@ async function play() {
   start();
   canvas.focus();
   hint();
+  if (document.hidden) pause(); // trocou de aba durante a carga: espera pausado
 }
 function fail(e: unknown) {
   show("title");
@@ -195,12 +228,17 @@ function fail(e: unknown) {
     : "Não deu para carregar o jogo. Confira a conexão e tente de novo.";
   console.error(e);
 }
+let endAt = 0;
 function end(win: boolean) {
   stop();
+  endAt = performance.now();
+  endArmed = false;
   const t = Math.floor(info[20]!);
   const img = $<HTMLImageElement>("end-img");
   img.src = M.files[win ? "win.webp" : "lose.webp"]!;
-  img.alt = win ? "A criatura domina a hivemind" : "O experimento falhou!";
+  // a arte da derrota já traz o título escrito: nela o h2 fica só para leitor de tela e o alt, vazio
+  img.alt = win ? "A criatura domina a hivemind" : "";
+  $("end").classList.toggle("baked", !win);
   $("end-title").textContent = win ? "A hivemind é sua" : "O experimento falhou";
   $("end-sub").textContent = `Tempo ${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
   show("end");
@@ -211,7 +249,16 @@ function pause() {
   if (screen !== "play" || !running) return;
   stop();
   pauseDlg.showModal();
+  menuPoll();
 }
+// Esc segurado: a repetição da tecla fechava o diálogo que a primeira acabou de abrir
+addEventListener(
+  "keydown",
+  (e) => {
+    if (e.code === "Escape" && e.repeat && pauseDlg.open) e.preventDefault();
+  },
+  true,
+);
 pauseDlg.addEventListener("close", () => {
   const v = pauseDlg.returnValue;
   pauseDlg.returnValue = "";
@@ -225,12 +272,35 @@ pauseDlg.addEventListener("close", () => {
 for (const b of document.querySelectorAll<HTMLElement>("[data-dialog]"))
   b.addEventListener("click", () => $<HTMLDialogElement>(b.dataset.dialog!).showModal());
 $("play").addEventListener("click", () => void play());
-$("again").addEventListener("click", () => void play());
+// Quem morre segurando Espaço solta a tecla já com o foco em "Jogar de novo": sem esta espera
+// o botão disparava e a tela de fim nem aparecia.
+// Só vale uma tecla ou um toque que começou depois da tela de fim (e passados 700 ms).
+let endArmed = false;
+const endSettled = () => endArmed && performance.now() - endAt > 700;
+addEventListener(
+  "keydown",
+  (e) => {
+    if (screen === "end" && !e.repeat) endArmed = true;
+  },
+  true,
+);
+addEventListener(
+  "pointerdown",
+  () => {
+    if (screen === "end") endArmed = true;
+  },
+  true,
+);
+$("again").addEventListener("click", () => {
+  if (endSettled()) void play();
+});
 $("to-menu").addEventListener("click", () => {
   show("title");
   $("play").focus();
 });
 $("btn-pause").addEventListener("click", pause);
+// com um dedo segurando ◀ ou ▶, o toque de outro dedo não vira click no Chromium
+$("btn-pause").addEventListener("pointerup", pause);
 const full = () => {
   if (document.fullscreenElement) void document.exitFullscreen();
   else void document.documentElement.requestFullscreen?.().catch(() => {});
@@ -261,7 +331,7 @@ addEventListener("keydown", (e) => {
       paintMute();
     } else if (e.code === "KeyF") full();
   } else if (
-    (screen === "title" || screen === "end") &&
+    (screen === "title" || (screen === "end" && endSettled())) &&
     e.code === "Space" &&
     !document.querySelector("dialog[open]")
   ) {
@@ -273,8 +343,26 @@ addEventListener("keydown", (e) => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) pause();
 });
+// Fora da partida o laço do jogo para; um rAF leve lê o controle só enquanto há menu na tela.
+let menuRaf = 0;
+function menuPoll(arm = true) {
+  cancelAnimationFrame(menuRaf);
+  if (!input.hasPad || running) return;
+  // ao entrar num menu, o botão que ainda está apertado (o Start que pausou) não conta
+  if (arm) input.pollMenu(true);
+  const { ok, back } = input.pollMenu();
+  if (pauseDlg.open) {
+    if (ok || back) pauseDlg.close("go");
+  } else if (ok && (screen === "title" || (screen === "end" && performance.now() - endAt > 700))) {
+    // no controle o aperto já é novo por construção (menuPoll ignora o que entrou apertado)
+    void play();
+    return;
+  }
+  menuRaf = requestAnimationFrame(() => menuPoll(false));
+}
 addEventListener("gamepadconnected", () => {
   input.hasPad = true;
+  menuPoll();
 });
 canvas.addEventListener("webglcontextlost", (e) => {
   e.preventDefault();

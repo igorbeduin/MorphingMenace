@@ -31,10 +31,10 @@ export class Input {
       const b = KEYS[e.code];
       if (!b) return;
       e.preventDefault();
-      if (!e.repeat) {
-        this.keys |= b;
-        this.edge |= b;
-      }
+      // a repetição também marca a tecla como segurada: depois de uma pausa, quem continuou
+      // segurando volta a andar sem precisar soltar e apertar de novo
+      this.keys |= b;
+      if (!e.repeat) this.edge |= b;
     });
     addEventListener("keyup", (e) => {
       const b = KEYS[e.code];
@@ -79,7 +79,7 @@ export class Input {
     root.addEventListener("contextmenu", (e) => e.preventDefault());
   }
 
-  private pollPad() {
+  private readPad() {
     let v = 0;
     let start = false;
     for (const g of navigator.getGamepads?.() ?? []) {
@@ -96,9 +96,36 @@ export class Input {
       if (b(1) || b(3)) v |= IN.ABSORB;
       start ||= b(9);
     }
+    return { v, start };
+  }
+
+  private pollPad() {
+    const { v, start } = this.readPad();
     this.edge |= v & ~this.pad;
     this.pad = v;
-    if (start) this.onPause();
+    // só na descida do Start: segurado, ele pausava de novo logo depois de despausar
+    if (start && !this.startPrev) this.onPause();
+    this.startPrev = start;
+  }
+  private startPrev = false;
+
+  // Fora da partida (título, pausa, fim) o laço do jogo está parado; o host chama isto num rAF
+  // próprio. Devolve só os botões que acabaram de ser apertados: A ou Start confirmam, B volta.
+  private menuPrev = { ok: true, back: true };
+  pollMenu(arm = false): { ok: boolean; back: boolean } {
+    if (arm) this.menuPrev = { ok: true, back: true };
+    let ok = false;
+    let back = false;
+    for (const g of navigator.getGamepads?.() ?? []) {
+      if (!g) continue;
+      ok ||= (g.buttons[0]?.pressed ?? false) || (g.buttons[9]?.pressed ?? false);
+      back ||= g.buttons[1]?.pressed ?? false;
+    }
+    const r = arm
+      ? { ok: false, back: false }
+      : { ok: ok && !this.menuPrev.ok, back: back && !this.menuPrev.back };
+    this.menuPrev = { ok, back };
+    return r;
   }
 
   hasPad = false;
@@ -111,7 +138,13 @@ export class Input {
     this.edge = 0;
     return e;
   }
+  // `pad` fica: o botão A que despausou ainda está apertado e não pode virar um pulo novo
   clear() {
-    this.keys = this.touch = this.pad = this.edge = 0;
+    this.keys = this.touch = this.edge = 0;
+    if (this.hasPad) {
+      const { v, start } = this.readPad();
+      this.pad = v;
+      this.startPrev = start;
+    }
   }
 }

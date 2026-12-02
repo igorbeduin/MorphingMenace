@@ -152,6 +152,15 @@ h1 {
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+/* a arte da derrota já traz o título escrito; o h2 fica só para leitor de tela */
+#end.baked h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 #end p {
   margin: 0;
   font-variant-numeric: tabular-nums;
@@ -296,18 +305,14 @@ a {
   background: #b8d12f99;
   color: #111;
 }
-#touch .fish {
-  display: none;
-}
-[data-form="fish"] #touch .fish {
-  display: grid;
-}
-[data-form="adult"] #touch .atk,
-#touch .abs {
-  display: grid;
-}
+/* escondidos sem sair da grade: os outros botões não mudam de lugar quando a forma muda */
+#touch .fish,
 #touch .atk {
-  display: none;
+  visibility: hidden;
+}
+[data-form="fish"] #touch .fish,
+[data-form="adult"] #touch .atk {
+  visibility: visible;
 }
 .touch #hint {
   bottom: auto;

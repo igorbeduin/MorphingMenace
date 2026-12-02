@@ -123,9 +123,99 @@ test("influência acaba e devolve a forma inicial", async () => {
   g.c.t_put(700, 1088, 1);
   g.run(120);
   assert.ok(g.info[5] < 100000);
+  let n = 0;
+  while (g.form !== 0 && n++ < 120 * 420) g.run(1);
+  assert.equal(g.form, 0);
+  assert.ok(g.info[5] < 5, `influência ${g.info[5]}`);
+});
+
+test("com a influência zerada ainda dá para absorver de novo (o jogo não trava)", async () => {
+  const g = await game();
+  g.c.t_put(700, 1088, 1);
   g.run(120 * 420);
   assert.equal(g.form, 0);
-  assert.equal(g.info[5], 0);
+  const dx = g.c.t_ent(T.DEAD, 0, 0);
+  const dy = g.c.t_ent(T.DEAD, 0, 1);
+  g.c.t_put(dx - 110, dy, 0);
+  g.run(120);
+  assert.ok(g.info[5] > 0, "influência volta na forma inicial");
+  g.run(1, IN.RIGHT, 0);
+  g.run(90, 0, IN.ABSORB);
+  assert.equal(g.form, 1, "absorveu o corpo");
+});
+
+test("escalar a parede com botes não leva para fora do mapa", async () => {
+  // reprodução da revisão: segurar ◀ na parede e dar bote a cada 49 passos
+  for (const every of [49, 50, 52]) {
+    const g = await game();
+    let st = 0;
+    for (let i = 0; i < 120 * 40 && !st; i++) {
+      g.c.t_hp(100);
+      st = g.c.step(IN.LEFT, i % every === 0 ? IN.ABSORB : 0);
+    }
+    g.run(120 * 5);
+    g.c.render(1);
+    assert.ok(g.x > 192 && g.y < 3968 && g.y > -64, `bote a cada ${every}: saiu para ${g.x},${g.y}`);
+  }
+});
+
+test("empurrão maior que uma célula não deixa o corpo dentro da rocha", async () => {
+  // posições achadas na revisão: inimigo de 64 px empurrado 65 px contra um canto
+  const g = await game();
+  let bad = 0;
+  for (let ty = 2; ty < 62; ty++)
+    for (let tx = 3; tx < 89; tx++)
+      for (const dx of [65, -65]) {
+        const cx = tx * 64 + 32;
+        const by = (ty + 1) * 64;
+        if (g.c.t_solid(tx, ty)) continue; // começa dentro da rocha: não conta
+        bad += g.c.t_movex(cx, by, 64, 64, dx);
+      }
+  assert.equal(bad, 0);
+});
+
+test("vista com tamanho inválido não estraga a câmera", async () => {
+  const g = await game();
+  g.c.set_view(Number.NaN);
+  g.c.set_view(Number.POSITIVE_INFINITY);
+  g.run(120);
+  assert.ok(Number.isFinite(g.info[0]) && Number.isFinite(g.info[1]), `câmera ${g.info[0]},${g.info[1]}`);
+  const ref = await game();
+  ref.run(120);
+  assert.equal(g.info[8], ref.info[8], "desenha as mesmas instâncias que uma partida normal");
+});
+
+test("o ponto do minimapa fica dentro da moldura", async () => {
+  const g = await game();
+  for (const [x, y] of [
+    [210, 200],
+    [5900, 200],
+    [210, 3900],
+    [5900, 3900],
+  ]) {
+    g.c.t_put(x, y, 0);
+    g.run(1);
+    const inst = new DataView(g.c.memory.buffer, g.c.inst_ptr(), 96 * 32);
+    const k = g.info[9]; // primeira instância depois de nPre é o ponto
+    const dx = inst.getFloat32(k * 32, true);
+    const dy = inst.getFloat32(k * 32 + 4, true);
+    const [mx, my, mw, mh] = [g.info[10], g.info[11], g.info[12], g.info[13]];
+    assert.ok(
+      dx >= mx && dx <= mx + mw && dy >= my && dy <= my + mh,
+      `ponto ${dx},${dy} com o jogador em ${x},${y}`,
+    );
+  }
+});
+
+test("dano da água mostra a animação de dor", async () => {
+  const g = await game();
+  g.c.t_put(3000, 1700, 0);
+  let hurt = false;
+  for (let i = 0; i < 120 && !hurt; i++) {
+    g.run(1);
+    hurt = g.info[21] === 6;
+  }
+  assert.ok(hurt, "estado P_HURT visível depois do dano da água");
 });
 
 test("inimigo persegue e bate; jogador morre e a partida termina em derrota", async () => {

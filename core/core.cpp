@@ -60,7 +60,12 @@ enum Sfx {
 static inline bool bit(const u8* a, int i) { return (a[i >> 3] >> (i & 7)) & 1; }
 static bool solid(int tx, int ty) {
   if (tx < 0 || tx >= 96 || ty >= 64) return true;
-  if (ty < 0) return tx < 3 || tx > 88;  // acima do mapa só as paredes laterais continuam
+  // As paredes laterais do mapa só começam na linha 2. Escalando a parede com botes dava para
+  // passar por cima dela, cair do lado de fora e andar invisível por baixo do mundo. Elas
+  // continuam até o teto, e o teto fica uma célula acima do mapa (a câmera não sobe além de 0).
+  if (ty < 2 && (tx < 3 || tx > 88)) return true;
+  if (ty < -1) return true;
+  if (ty < 0) return false;
   return bit(MAP_BITS, ty * 96 + tx);
 }
 static bool water(float x, float y) {
@@ -79,11 +84,14 @@ static bool hits(const Body& b) {
   return false;
 }
 static bool moveX(Body& b, float dx) {
+  float cx0 = b.cx;
   b.cx += dx;
   if (!hits(b)) return false;
   if (dx > 0) b.cx = floori((b.cx + b.w * .5f - .01f) / 64.f) * 64.f - b.w * .5f;
   else b.cx = (floori((b.cx - b.w * .5f) / 64.f) + 1) * 64.f + b.w * .5f;
-  if (hits(b)) b.cx -= dx;  // canto: não empurra para dentro de outra célula
+  // canto: volta para onde estava (antes voltava dx a partir do ponto já ajustado, e um empurrão
+  // maior que uma célula deixava o corpo 1 px dentro da rocha)
+  if (hits(b)) b.cx = cx0;
   return true;
 }
 static bool moveY(Body& b, float dy) {
@@ -317,6 +325,10 @@ static void stepPlayer(u32 held, u32 pressed) {
     float k = inflRef / maxf(1.f, sqrtf_(dx * dx + dy * dy));
     P.infl -= INFL_RATE * maxf(1.f, __builtin_ceilf(k)) * DT;
     if (P.infl <= 0) { P.infl = 0; toBaby(); }
+  } else if (P.infl < INFL_MAX) {
+    // Na forma inicial a influência volta devagar. No original ela nunca voltava: quem
+    // zerava não conseguia mais absorver nada, nem a hivemind, e o jogo travava sem fim.
+    P.infl = minf((float)INFL_MAX, P.infl + INFL_RATE * DT);
   }
   // dano da água
   P.wet += DT;
@@ -330,6 +342,7 @@ static void stepPlayer(u32 held, u32 pressed) {
       hudTilt = .12f;
       boneT = 1.6f;
       P.st = P_HURT;
+      P.iframe = maxf(P.iframe, .35f);  // sem isso o estado voltava a IDLE no mesmo passo
       P.an.a = 255;
     }
   }
@@ -575,7 +588,13 @@ static void camTarget(float& tx, float& ty) {
   ty = clampf(ty, 0, WORLD_H - VIEW_H);
 }
 
-EXPORT(set_view) void set_view(float w) {
+// NaN (palco de tamanho zero no host) envenenava a câmera até o fim da partida. Com -ffast-math
+// o compilador supõe que nenhum float é NaN e apaga qualquer teste, até o dos bits; optnone
+// mantém o teste nesta função, que roda só quando a janela muda de tamanho.
+EXPORT(set_view) __attribute__((optnone, noinline)) void set_view(float w) {
+  u32 bits;
+  memcpy(&bits, &w, 4);
+  if ((bits & 0x7f800000u) == 0x7f800000u) return;
   viewW = clampf(w, 640, 1400);
   camX = pcamX = clampf(camX, 0, WORLD_W - viewW);
 }
@@ -733,8 +752,10 @@ EXPORT(render) int render(float a) {
   float mw = 307.2f, mh = 180.f, mx0 = viewW - 324.f, my0 = 8.f, z = 2.f;
   float wx = clampf(cx + viewW * .5f - 512.f * z, 0, 5750.f - 1024.f * z);
   float wy = clampf(cy + 300.f - 300.f * z, 396.f, 396.f + 3421.f - 600.f * z);
-  draw(S_DOT, 0, mx0 + (P.b.cx - wx) * mw / (1024.f * z) - SHEETS[S_DOT].w * .5f,
-       my0 + (P.b.by - 25 - wy) * mh / (600.f * z) - SHEETS[S_DOT].h * .5f, false, W);
+  // o recorte do minimapa não sobe acima de y=396; preso à moldura, o ponto não escapa dela
+  float dotX = clampf(mx0 + (P.b.cx - wx) * mw / (1024.f * z), mx0 + 4, mx0 + mw - 4);
+  float dotY = clampf(my0 + (P.b.by - 25 - wy) * mh / (600.f * z), my0 + 4, my0 + mh - 4);
+  draw(S_DOT, 0, dotX - SHEETS[S_DOT].w * .5f, dotY - SHEETS[S_DOT].h * .5f, false, W);
   draw(S_BORDER, 0, mx0, my0, false, W);
 
   float* o = info;
@@ -764,4 +785,11 @@ EXPORT(t_ent) float t_ent(int type, int k, int field) {
   return -1;
 }
 EXPORT(t_inrock) int t_inrock() { return hits(P.b); }
+// move um corpo solto e diz se ele terminou dentro da rocha (1) ou não (0); x vai em info[31]
+EXPORT(t_movex) int t_movex(float cx, float by, float w, float h, float dx) {
+  Body b = {cx, by, w, h};
+  moveX(b, dx);
+  info[31] = b.cx;
+  return hits(b);
+}
 #endif

@@ -2,9 +2,17 @@
 // a faixa inteira para a memória.
 const M = __M__;
 const TRACKS = ["", "baby", "adult", "water", "boss"];
+// Com cookies bloqueados, ler localStorage lança erro; sem o try o jogo nem carregava.
+function load() {
+  try {
+    return localStorage.getItem("mm.muted") === "1";
+  } catch {
+    return false;
+  }
+}
 
 export class Sound {
-  muted = localStorage.getItem("mm.muted") === "1";
+  muted = load();
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
   private buf: AudioBuffer | null = null;
@@ -93,7 +101,11 @@ export class Sound {
 
   setMuted(m: boolean) {
     this.muted = m;
-    localStorage.setItem("mm.muted", m ? "1" : "0");
+    try {
+      localStorage.setItem("mm.muted", m ? "1" : "0");
+    } catch {
+      // armazenamento bloqueado pelo navegador: o som só não fica lembrado
+    }
     if (this.gain) this.gain.gain.value = m ? 0 : 0.55;
     if (m) for (const e of this.els) e?.pause();
     else this.kick();
